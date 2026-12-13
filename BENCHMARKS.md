@@ -48,8 +48,8 @@ All measurements below come from live executions on this workstation.
 
 ```bash
 # Run the built-in CLI zero-alloc microbenchmark
-dotnet run --project Glacier.Scrape/src/Glacier.Scrape.Cli -c Release --no-build -- bench --iterations 5000 --size-kb 32
+dotnet run --project src/Glacier.Scrape.Cli -c Release --no-build -- bench --iterations 5000 --size-kb 32
 
 # Run the BenchmarkDotNet suite
-dotnet run --project Glacier.Scrape/benchmarks/Glacier.Scrape.Benchmarks -c Release --no-build -- --filter * --job short --inProcess
+dotnet run --project benchmarks/Glacier.Scrape.Benchmarks -c Release --no-build -- --filter * --job short --inProcess
 ```

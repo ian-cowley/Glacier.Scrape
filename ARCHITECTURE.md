@@ -51,7 +51,16 @@
 ### Level 1 Context Diagram
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart TD
     User["Developer / Analyst"] -->|Runs Queries| CLI["glacier-scrape CLI"]
     User -->|Inspects DOM| UI["Glacier Scrape Inspector\n(Photino.Blazor)"]
@@ -59,13 +68,6 @@ flowchart TD
     CLI --> Core
     UI --> Core
     Core -->|HTTP / robots.txt| Web["Web Servers / Mock Handlers"]
-
-    style Core fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#ffffff
-    style CLI fill:#238636,stroke:#3fb950,stroke-width:2px,color:#ffffff
-    style UI fill:#8957e5,stroke:#bc8cff,stroke-width:2px,color:#ffffff
-    style Web fill:#30363d,stroke:#8b949e,stroke-width:2px,color:#ffffff
-    style User fill:#30363d,stroke:#8b949e,stroke-width:2px,color:#ffffff
-    style Host fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#ffffff
 ```
 
 ---
@@ -84,7 +86,16 @@ flowchart TD
 ### Level 2 Container Diagram
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart TD
     subgraph Suite["Glacier.Scrape Suite (Level 2 Container)"]
         CoreLib["Glacier.Scrape\n(Core Engine Library)"]
@@ -100,18 +111,21 @@ flowchart TD
     TestSuite --> CliBin
     TestSuite --> AppBin
     BenchSuite --> CoreLib
-
-    style CoreLib fill:#1f6feb,stroke:#58a6ff,stroke-width:2px,color:#ffffff
-    style CliBin fill:#238636,stroke:#3fb950,stroke-width:2px,color:#ffffff
-    style AppBin fill:#8957e5,stroke:#bc8cff,stroke-width:2px,color:#ffffff
-    style TestSuite fill:#238636,stroke:#3fb950,stroke-width:2px,color:#ffffff
-    style BenchSuite fill:#30363d,stroke:#8b949e,stroke-width:2px,color:#ffffff
 ```
 
 ### Level 3 Component Diagram
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart LR
     Tok["HtmlSpanTokenizer\n(SIMD SearchValues)"] --> Dom["CompactHtmlDocument\n(SoA Arena DOM)"]
     Ent["HtmlEntityDecoder\n(Zero-Alloc Span Decode)"] --> Dom
@@ -120,19 +134,21 @@ flowchart LR
     Rob["RobotsTxtParser\n(RFC 9309 Evaluator)"] --> Crawl["PoliteCrawler\n(Channel + Host Token Bucket)"]
     Ext --> Crawl
     Dom --> Crawl
-
-    style Tok fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style Ent fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style Dom fill:#238636,stroke:#3fb950,color:#ffffff
-    style Css fill:#1f6feb,stroke:#58a6ff,color:#ffffff
-    style Ext fill:#238636,stroke:#3fb950,color:#ffffff
-    style Rob fill:#8957e5,stroke:#bc8cff,color:#ffffff
-    style Crawl fill:#8957e5,stroke:#bc8cff,color:#ffffff
 ```
 
 ### Level 4 Memory Layout Diagram
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 classDiagram
     direction TB
     class CompactAttributeSlice {
@@ -158,7 +174,16 @@ classDiagram
 ### Hot-Path Parse and Selector Query Sequence
 
 ```mermaid
-%%{init: {'theme': 'dark', 'themeVariables': { 'darkMode': true }}}%%
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 sequenceDiagram
     participant Caller as Caller / Inspector UI
     participant Tok as HtmlCharSpanTokenizer

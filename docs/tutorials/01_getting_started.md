@@ -10,13 +10,13 @@ This tutorial builds your first HTML5 parser, CSS selector query, and CSV table 
 2. Run the Release build command:
 
 ```bash
-dotnet build Glacier.Scrape/Glacier.Scrape.slnx -c Release
+dotnet build Glacier.Scrape.slnx -c Release
 ```
 
 3. Run the automated test suite to confirm a clean environment:
 
 ```bash
-dotnet test Glacier.Scrape/Glacier.Scrape.slnx -c Release
+dotnet test Glacier.Scrape.slnx -c Release
 ```
 
 ---

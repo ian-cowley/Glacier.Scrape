@@ -7,70 +7,96 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
+[![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-Pure C# .NET 10 zero-allocation HTML5 tokenizer, arena DOM, CSS selector engine, structured extractor, polite crawler, CLI, and Photino.Blazor Inspector.
+`Glacier.Scrape` gives .NET 10+ applications a pure C# HTML5 parser, CSS selector engine, structured table/schema extractor, and polite `robots.txt` crawler—replacing BeautifulSoup, Scrapy, and heavy browser startup overhead for server-rendered HTML workflows.
 
----
+`HtmlSpanTokenizer` and `HtmlCharSpanTokenizer` scan UTF-8 and UTF-16 spans using SIMD `SearchValues<T>` with `0 B` steady-state heap allocations, while `CompactHtmlDocument` packs nodes and attributes into flat Structure-of-Arrays (SoA) buffers without per-element dictionary allocations. You also get the `glacier-scrape` Native AOT CLI and the Photino.Blazor desktop workbench (`Glacier Scrape Inspector`).
 
-## Key Capabilities
+![Glacier.Scrape Overview](assets/overview.jpg)
 
-- **Zero-Allocation Streaming Tokenizer:** `HtmlSpanTokenizer` scans `ReadOnlySpan<byte>` and `HtmlCharSpanTokenizer` scans `ReadOnlySpan<char>` using `SearchValues<T>` SIMD instructions. Steady-state tokenization allocates 0 bytes on the managed heap.
-- **Flat Arena DOM:** `CompactHtmlDocument` stores nodes and attributes in Structure-of-Arrays (SoA) buffers without per-attribute dictionary overhead.
-- **Compiled CSS Selector Engine:** `CssSelectorEngine` compiles tag, `*`, `#id`, `.class`, attribute operators (`=`, `^=`, `$=`, `*=`, `~=`, `|=`), combinators (` `, `>`, `+`, `~`), comma unions, `:first-child`, `:last-child`, `:nth-child(an+b)`, `:empty`, and `:not(...)`.
-- **Structured Extractor:** `StructuredExtractor` converts HTML tables (with `colspan` and `rowspan`) into columnar rows, CSV, JSON, and JSONL. It extracts links, OpenGraph tags, Twitter cards, JSON-LD blocks, and declarative `ScrapeSchema` records.
-- **Polite Crawler & RFC 9309 `robots.txt`:** `PoliteCrawler` runs bounded-concurrency async workers with per-host rate limits, exponential backoff retries, canonical URL deduplication, and `HttpMessageHandler` injection.
-- **Native AOT CLI & Inspector Desktop App:** `glacier-scrape` provides terminal automation, while `Glacier.Scrape.App` provides an interactive Photino.Blazor selector playground and crawl simulator.
+## Quick Start
 
----
-
-## Quickstart
-
-### 1. Build and Test
+Install from NuGet:
 
 ```bash
-dotnet build Glacier.Scrape/Glacier.Scrape.slnx -c Release
-dotnet test Glacier.Scrape/Glacier.Scrape.slnx -c Release
+dotnet add package Glacier.Scrape
 ```
 
-### 2. Parse HTML and Run CSS Selectors in C#
+Parse HTML, run a CSS selector, and export an HTML table to CSV in C#:
 
 ```csharp
 using Glacier.Scrape.Dom;
 using Glacier.Scrape.Extract;
 
-var doc = CompactHtmlDocument.Parse(html);
+CompactHtmlDocument doc = CompactHtmlDocument.Parse(html);
 var prices = doc.QuerySelectorAll("article.product-card[data-in-stock=\"true\"] .price");
 
-foreach (var node in prices)
+foreach (CompactHtmlNode node in prices)
 {
     Console.WriteLine($"{node.TagName}: {node.Text}");
 }
 
-var tables = StructuredExtractor.ExtractTables(doc);
+IReadOnlyList<ExtractedTable> tables = StructuredExtractor.ExtractTables(doc);
 string csv = tables[0].ToCsv();
 ```
 
-### 3. Run the CLI (`glacier-scrape`)
+Or run the CLI and desktop Inspector from a local clone:
 
 ```bash
-dotnet run --project Glacier.Scrape/src/Glacier.Scrape.Cli -- select sample:ecommerce ".product-card .price" --json
-dotnet run --project Glacier.Scrape/src/Glacier.Scrape.Cli -- table sample:financial --format csv
-dotnet run --project Glacier.Scrape/src/Glacier.Scrape.Cli -- robots sample:ecommerce --test-path /cart
+dotnet run --project src/Glacier.Scrape.Cli -- select sample:ecommerce ".product-card .price" --json
+dotnet run --project src/Glacier.Scrape.Cli -- table sample:financial --format csv
+dotnet run --project src/Glacier.Scrape.App
 ```
 
-### 4. Launch Glacier Scrape Inspector
+## Key Capabilities
 
-```bash
-dotnet run --project Glacier.Scrape/src/Glacier.Scrape.App
-```
+| Area | What It Covers | Mechanics |
+| :--- | :--- | :--- |
+| **HTML5 Tokenizer** | Raw UTF-8 (`ReadOnlySpan<byte>`) and UTF-16 (`ReadOnlySpan<char>`) scanning | `ref struct` tokenizers + `SearchValues<T>` (`0 B` steady-state) |
+| **Flat SoA Arena DOM** | `CompactHtmlDocument` node tree and `CompactAttributeSlice` storage | Parallel `int[]` arrays and shared `char[]` arena |
+| **CSS Selector Engine** | Tag, `*`, `#id`, `.class`, attribute ops, combinators, `:nth-child`, `:not(...)` | Compiled right-to-left matcher (`CssSelectorEngine`) |
+| **Structured Extraction** | Tables (`colspan`/`rowspan`) to CSV/JSON/JSONL, links, OpenGraph, JSON-LD, `ScrapeSchema` | `StructuredExtractor` with zero-reflection `Utf8JsonWriter` |
+| **Polite Crawler & UI** | RFC 9309 `robots.txt`, per-host rate limits, backoff retries, `glacier-scrape`, Inspector UI | Bounded `Channel` + per-host `SemaphoreSlim` |
 
----
+## Benchmarks
 
-## Documentation Map
+Measured on Windows 11 (`.NET 10.0.16`, AMD Ryzen AI 9 HX 370, AVX-512) via `BenchmarkDotNet v0.15.8` and `glacier-scrape bench`:
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — Arc42 12-section system blueprint (`DMC-GLACIER-SCRAPE-040-001`)
-- [USAGE.md](USAGE.md) — Task-oriented recipes for selectors, schemas, CLI, and crawling
-- [BENCHMARKS.md](BENCHMARKS.md) — Measured BenchmarkDotNet latency, throughput, and allocation telemetry
-- [docs/tutorials/01_getting_started.md](docs/tutorials/01_getting_started.md) — Step-by-step beginner tutorial
-- [docs/reference/api_surface.md](docs/reference/api_surface.md) — Public API catalog
-- [docs/explanation/architecture_rationale.md](docs/explanation/architecture_rationale.md) — Design rationale and trade-offs
+| Operation / Benchmark | Mean Latency | Throughput / Scope | Steady-State Alloc |
+| :--- | ---: | :--- | ---: |
+| `TokenizeUtf8_ZeroAlloc` (BDN, 16x fixture) | `43.862 us` | — | **`0 B`** |
+| `ParseCompactDom` (BDN) | `80.766 us` | Single SoA arena per doc | `343,888 B` |
+| `QueryCompiledCssSelector` (BDN) | `9.327 us` | Compiled selector scan | `864 B` |
+| `ExtractTableToCsv` (BDN) | `3.174 us` | Financial table export | `13,704 B` |
+| `HtmlSpanTokenizer` (`glacier-scrape bench`, 32.1 KB) | `77.57 us/doc` | `403.7 MB/s` | **`0 B`** across 5,000 docs |
+
+See [BENCHMARKS.md](BENCHMARKS.md) for full reproduction commands and zero-allocation probe tables.
+
+## Go Deeper
+
+- [Tutorial: Getting Started](docs/tutorials/01_getting_started.md) — build, query HTML, and extract CSV tables in under ten minutes
+- [Usage & Recipes](USAGE.md) — selectors, declarative `ScrapeSchema` records, polite crawling, CLI, and Inspector UI
+- [Architecture Blueprint](ARCHITECTURE.md) — Arc42 12-section specification (`DMC-GLACIER-SCRAPE-040-001`)
+- [API Reference](docs/reference/api_surface.md), [CLI Arguments](docs/reference/cli_arguments.md), and [Architecture Rationale](docs/explanation/architecture_rationale.md)
+- [How-To: Extract Tables](docs/how-to/extract_tables_and_schemas.md) and [How-To: Polite Crawling](docs/how-to/polite_crawling_and_robots.md)
+
+## Part of the Glacier Ecosystem
+
+`Glacier.Scrape` feeds structured HTML tables, cleaned text, and JSONL directly into downstream [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem) pipelines:
+
+- [Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris) — load extracted CSV/JSONL into vectorized DataFrames
+- [Glacier.Forge](https://github.com/ian-cowley/Glacier.Forge) — validate and bulk-load scraped JSONL into SQL Server and PostgreSQL
+- [Glacier.Vision](https://github.com/ian-cowley/Glacier.Vision) — pair web extraction with classical SIMD image processing
+- [Glacier.Notebook](https://github.com/ian-cowley/Glacier.Notebook) — explore scraped datasets interactively in C# and SQL notebook cells
+
+## Credits & Support
+
+Created by **Ian Cowley** — **[Glacier Software](https://glaciersoftware.dev/)** · MIT License ([LICENSE](LICENSE))  
+Developed with Antigravity (Google DeepMind) and Claude.
+
+- **Website & Docs:** [glaciersoftware.dev](https://glaciersoftware.dev/)
+- **All Repositories:** [github.com/ian-cowley](https://github.com/ian-cowley)
+- **GitHub Sponsors:** [github.com/sponsors/ian-cowley](https://github.com/sponsors/ian-cowley)
+- **Buy Me a Coffee:** [buymeacoffee.com/glaciersoftware](https://buymeacoffee.com/glaciersoftware)
