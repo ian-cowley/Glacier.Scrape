@@ -15,8 +15,14 @@
     <Company>Glacier Software</Company>
     <Description>Pure C# .NET 10 zero-allocation HTML5/CSS selector engine, structured extractor, and polite crawler.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/ian-cowley/Glacier.Scrape</PackageProjectUrl>
     <RepositoryUrl>https://github.com/ian-cowley/Glacier.Scrape</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" Condition="Exists('..\..\README.md')" />
+  </ItemGroup>
 
 </Project>
