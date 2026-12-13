@@ -69,3 +69,17 @@
 - `RobotsTxtDocument RobotsTxtParser.Parse(string content)`
 - `RobotsEvaluation RobotsTxtDocument.Evaluate(string userAgent, string pathAndQuery)`
 - `Task<CrawlReport> PoliteCrawler.CrawlAsync(string seedUrl, CancellationToken cancellationToken = default)`
+
+---
+
+## `Glacier.Scrape.Sanitization`
+
+### `TextSanitizer` (`static class`)
+- `static bool IsStealthControlChar(int codePoint)` — Identifies zero-width, directional formatting, BOM, and soft-hyphen scalar values.
+- `static TextSanitizationResult Sanitize(string input, TextSanitizationOptions? options = null)` — Strips stealth control characters with SIMD `SearchValues<char>` and surfaces content-policy findings.
+
+### `TextSanitizationOptions`, `TextSanitizationResult`, `SanitizationFinding`, and `SanitizationCategory`
+- `TextSanitizationOptions` — Controls `RemoveStealthUnicode` (`true`), `DetectPolicyNotices` (`true`), and `PreservePolicyNotices` (`true` by default so detected opt-out notices remain in extracted text unless the caller opts out).
+- `SanitizationFinding(SanitizationCategory Category, string Description, string Preview, bool Removed)` — Structured audit record for removed traps and preserved or omitted notices.
+- `SanitizationCategory` — Enumerates `StealthUnicode`, `HiddenDomElement`, `ClipboardHijackScript`, `InvisiblePdfText`, `MicroFontText`, `TransparentText`, `SameColorText`, and `PolicyNotice`.
+- `TextSanitizationResult(string SanitizedText, IReadOnlyList<SanitizationFinding> Findings, bool PolicyNoticeDetected)` — Returns sanitized output alongside structured audit metadata.

@@ -58,6 +58,7 @@ dotnet run --project src/Glacier.Scrape.App
 | **Flat SoA Arena DOM** | `CompactHtmlDocument` node tree and `CompactAttributeSlice` storage | Parallel `int[]` arrays and shared `char[]` arena |
 | **CSS Selector Engine** | Tag, `*`, `#id`, `.class`, attribute ops, combinators, `:nth-child`, `:not(...)` | Compiled right-to-left matcher (`CssSelectorEngine`) |
 | **Structured Extraction** | Tables (`colspan`/`rowspan`) to CSV/JSON/JSONL, links, OpenGraph, JSON-LD, `ScrapeSchema` | `StructuredExtractor` with zero-reflection `Utf8JsonWriter` |
+| **Text Sanitization & Policy Audit** | Zero-width/bidi Unicode removal and AI/copyright notice detection | `TextSanitizer` with `SearchValues<char>`, `SanitizationFinding` audit trail, and `PreservePolicyNotices = true` default |
 | **Polite Crawler & UI** | RFC 9309 `robots.txt`, per-host rate limits, backoff retries, `glacier-scrape`, Inspector UI | Bounded `Channel` + per-host `SemaphoreSlim` |
 
 ## Benchmarks
@@ -87,6 +88,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) for full reproduction commands and zero-alloc
 `Glacier.Scrape` feeds structured HTML tables, cleaned text, and JSONL directly into downstream [Glacier Ecosystem](https://github.com/ian-cowley/Glacier.Ecosystem) pipelines:
 
 - [Glacier.Polaris](https://github.com/ian-cowley/Glacier.Polaris) — load extracted CSV/JSONL into vectorized DataFrames
+- [Glacier.Pdf](https://github.com/ian-cowley/Glacier.Pdf) — HTML `@font-face` and PDF text extraction backed by `CompactHtmlDocument` and `TextSanitizer`
 - [Glacier.Forge](https://github.com/ian-cowley/Glacier.Forge) — validate and bulk-load scraped JSONL into SQL Server and PostgreSQL
 - [Glacier.Vision](https://github.com/ian-cowley/Glacier.Vision) — pair web extraction with classical SIMD image processing
 - [Glacier.Notebook](https://github.com/ian-cowley/Glacier.Notebook) — explore scraped datasets interactively in C# and SQL notebook cells
