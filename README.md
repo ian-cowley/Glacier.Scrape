@@ -2,7 +2,8 @@
 
 # Glacier.Scrape
 
-[![CI](https://github.com/ian-cowley/Glacier.Scrape/actions/workflows/ci.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Scrape/actions/workflows/ci.yml)
+[![NuGet CI](https://github.com/ian-cowley/Glacier.Scrape/actions/workflows/publish-nuget.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Scrape/actions/workflows/publish-nuget.yml)
+[![NuGet Version](https://img.shields.io/nuget/v/Glacier.Scrape.svg)](https://www.nuget.org/packages/Glacier.Scrape/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
