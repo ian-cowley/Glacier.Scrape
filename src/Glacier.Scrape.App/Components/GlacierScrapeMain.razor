@@ -1,0 +1,625 @@
+@namespace Glacier.Scrape.App.Components
+@implements IDisposable
+@inject ScrapeInspectorState State
+@inject IJSRuntime JS
+
+<div class="gs-app-shell" data-theme="@State.Theme" data-testid="scrape-app-shell">
+    <!-- Top HUD -->
+    <header class="gs-hud">
+        <div class="gs-brand-group">
+            <div class="gs-brand-mark" title="Glacier Software">
+                <GlacierBrandMark SizePx="18" Decorative="true" />
+            </div>
+            <span class="gs-app-title">Glacier Scrape Inspector</span>
+
+            <nav class="gs-nav-tabs" aria-label="Primary Workspace">
+                <button type="button"
+                        class="gs-nav-tab @(State.ActiveMainTab == "inspector" ? "active" : "")"
+                        @onclick='() => State.SetMainTab("inspector")'
+                        title="HTML Source, DOM Tree, CSS Selector Playground, and Schema Preview"
+                        data-testid="tab-inspector">
+                    Inspector &amp; Playground
+                </button>
+                <button type="button"
+                        class="gs-nav-tab @(State.ActiveMainTab == "crawl" ? "active" : "")"
+                        @onclick='() => State.SetMainTab("crawl")'
+                        title="Polite Crawl Simulator and RFC 9309 robots.txt Tester"
+                        data-testid="tab-crawl">
+                    Crawl Simulator &amp; Robots.txt
+                </button>
+            </nav>
+        </div>
+
+        <div class="gs-hud-metrics" data-testid="hud-metrics">
+            <span class="gs-telemetry-pill" title="CompactHtmlDocument arena parse duration">
+                Parse: <strong>@FormatMicros(State.ParseDurationUs)</strong>
+            </span>
+            <span class="gs-telemetry-pill" title="Compiled CSS selector evaluation time">
+                Query: <strong>@FormatMicros(State.QueryDurationUs)</strong>
+            </span>
+            <span class="gs-telemetry-pill" title="DOM nodes / elements in arena">
+                Nodes: <strong data-testid="hud-node-count">@State.NodeCount</strong>
+            </span>
+            <span class="gs-telemetry-pill @(State.TokenizerAllocBytes == 0 ? "ok" : "")"
+                  title="Steady-state GC.GetAllocatedBytesForCurrentThread() during UTF-8 HtmlSpanTokenizer scan">
+                Tokenizer: <strong data-testid="hud-alloc">@State.TokenizerAllocBytes B</strong>
+            </span>
+        </div>
+
+        <div class="gs-hud-actions">
+            <button type="button"
+                    class="gs-btn"
+                    style="font-family:var(--font-mono); font-variant-numeric:tabular-nums;"
+                    @onclick="CycleZoomAsync"
+                    title="Cycle UI zoom (100% / 110% / 125%)"
+                    aria-label="Toggle UI zoom"
+                    data-testid="zoom-toggle-btn">
+                @(State.ZoomPercent)%
+            </button>
+            <button type="button"
+                    class="gs-btn"
+                    @onclick="ToggleThemeAsync"
+                    title="Toggle Dark / Light theme"
+                    aria-label="Toggle Dark or Light theme"
+                    data-testid="theme-toggle-btn">
+                @(State.Theme == "dark" ? "Light Theme" : "Dark Theme")
+            </button>
+            <button type="button"
+                    class="gs-btn gs-btn-primary"
+                    @onclick="State.ToggleHelp"
+                    title="Open Help Drawer &amp; CSS Cheatsheet (? or F1)"
+                    aria-label="Open Help Drawer"
+                    data-testid="help-toggle-btn">
+                ? Help
+            </button>
+        </div>
+    </header>
+
+    @if (State.ActiveMainTab == "inspector")
+    {
+        <div class="gs-workspace">
+            <!-- Left Panel: Source + DOM Tree -->
+            <section class="gs-pane gs-pane-left">
+                <div class="gs-pane-toolbar">
+                    <select class="gs-select"
+                            value="@State.SelectedSampleId"
+                            @onchange="OnSampleSelected"
+                            title="Load a built-in offline sample HTML5 page"
+                            aria-label="Built-in sample HTML pages"
+                            data-testid="sample-selector">
+                        @foreach (var sample in SampleHtmlCatalog.Pages)
+                        {
+                            <option value="@sample.Id">@sample.Title (@sample.Category)</option>
+                        }
+                    </select>
+
+                    <input type="url"
+                           class="gs-input gs-input-mono"
+                           style="flex:1; min-width:140px;"
+                           placeholder="https://example.com"
+                           @bind="State.FetchUrl"
+                           title="HTTP/HTTPS URL to fetch and inspect"
+                           aria-label="Target URL to fetch"
+                           data-testid="url-fetch-input" />
+
+                    <button type="button"
+                            class="gs-btn"
+                            disabled="@State.IsFetching"
+                            @onclick="State.FetchUrlAsync"
+                            title="Fetch HTML from URL"
+                            data-testid="url-fetch-btn">
+                        @(State.IsFetching ? "Fetching..." : "Fetch")
+                    </button>
+
+                    <button type="button"
+                            class="gs-btn"
+                            @onclick="State.ClearHtml"
+                            title="Clear HTML source to view empty-state onboarding"
+                            data-testid="clear-html-btn">
+                        Clear
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(State.FetchStatus))
+                {
+                    <div style="padding:4px 12px; font-size:0.74rem; color:var(--text-secondary); background:var(--bg-elevated); border-bottom:1px solid var(--border-subtle);">
+                        @State.FetchStatus
+                    </div>
+                }
+
+                @if (string.IsNullOrWhiteSpace(State.HtmlSource))
+                {
+                    <div class="gs-empty-onboarding" data-testid="empty-onboarding">
+                        <GlacierBrandMark SizePx="36" AriaLabel="Glacier Scrape Inspector" />
+                        <h3 style="margin:12px 0 6px 0;">Start Inspecting HTML5 &amp; CSS Selectors</h3>
+                        <p style="margin:0; color:var(--text-secondary); max-width:380px;">
+                            Pick an offline sample page below, paste raw HTML, or fetch a URL to inspect its DOM arena and test zero-alloc selectors.
+                        </p>
+                        <div class="gs-sample-grid">
+                            @foreach (var sample in SampleHtmlCatalog.Pages)
+                            {
+                                <button type="button"
+                                        class="gs-sample-card"
+                                        @onclick="() => State.LoadSample(sample.Id)"
+                                        data-testid="onboarding-sample-@sample.Id">
+                                    <div style="font-weight:600; color:var(--accent-text);">@sample.Title</div>
+                                    <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">@sample.Description</div>
+                                </button>
+                            }
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <div class="gs-split-vertical">
+                        <div style="display:flex; flex-direction:column; min-height:0;">
+                            <div class="gs-section-header">
+                                <span>HTML Source</span>
+                                <span style="font-family:var(--font-mono); font-variant-numeric:tabular-nums;">@State.HtmlSource.Length.ToString("N0") chars</span>
+                            </div>
+                            <textarea class="gs-source-editor"
+                                      value="@State.HtmlSource"
+                                      @oninput="OnHtmlEdited"
+                                      spellcheck="false"
+                                      title="Edit or paste raw HTML5 source"
+                                      aria-label="HTML source editor"
+                                      data-testid="html-source-editor"></textarea>
+                        </div>
+
+                        <div style="display:flex; flex-direction:column; min-height:0;">
+                            <div class="gs-section-header">
+                                <span>DOM Tree Inspector</span>
+                                <span>@State.ElementCount elements</span>
+                            </div>
+                            <div class="gs-scroll-area" data-testid="dom-tree-container">
+                                @if (State.Document is not null)
+                                {
+                                    <DomTreeNode Document="State.Document" NodeId="0" State="State" />
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </section>
+
+            <!-- Right Panel: CSS Selector Playground + Tables + Metadata -->
+            <section class="gs-pane">
+                <div class="gs-selector-bar">
+                    <input id="cssSelectorInput"
+                           type="text"
+                           class="gs-input gs-selector-input"
+                           placeholder="Enter CSS selector (e.g. article.product-card[data-in-stock='true'] .price)"
+                           value="@State.CssSelector"
+                           @oninput="OnSelectorInput"
+                           title="Live CSS selector query (Ctrl+L to focus)"
+                           aria-label="CSS selector query"
+                           data-testid="css-selector-input" />
+                    <span class="gs-count-badge" data-testid="match-count-badge">
+                        @State.MatchedNodes.Count @(State.MatchedNodes.Count == 1 ? "match" : "matches")
+                    </span>
+                </div>
+
+                @if (!string.IsNullOrEmpty(State.SelectorError))
+                {
+                    <div class="gs-error-banner" data-testid="selector-error">@State.SelectorError</div>
+                }
+
+                <div class="gs-subtabs">
+                    <button type="button"
+                            class="gs-subtab @(State.ActiveRightTab == "matches" ? "active" : "")"
+                            @onclick='() => State.SetRightTab("matches")'
+                            data-testid="subtab-matches">
+                        Matched Nodes &amp; Attributes
+                    </button>
+                    <button type="button"
+                            class="gs-subtab @(State.ActiveRightTab == "tables" ? "active" : "")"
+                            @onclick='() => State.SetRightTab("tables")'
+                            data-testid="subtab-tables">
+                        Table &amp; Schema Preview (@State.ExtractedTables.Count)
+                    </button>
+                    <button type="button"
+                            class="gs-subtab @(State.ActiveRightTab == "metadata" ? "active" : "")"
+                            @onclick='() => State.SetRightTab("metadata")'
+                            data-testid="subtab-metadata">
+                        Links &amp; Metadata (@State.ExtractedLinks.Count)
+                    </button>
+                </div>
+
+                <div class="gs-scroll-area">
+                    @if (State.ActiveRightTab == "matches")
+                    {
+                        @if (State.SelectedNodeId >= 0 && State.Document is not null && State.SelectedNodeId < State.Document.NodeCount)
+                        {
+                            var selAttrs = State.Document.GetAttributesList(State.SelectedNodeId);
+                            <div class="gs-card" style="margin-bottom:10px;" data-testid="attribute-inspector">
+                                <div style="display:flex; justify-content:space-between; align-items:center;">
+                                    <strong>Selected Node #@State.SelectedNodeId: &lt;@State.Document.GetTagName(State.SelectedNodeId).ToString()&gt;</strong>
+                                    <span style="font-size:0.74rem; color:var(--text-muted);">Depth @State.Document.GetDepth(State.SelectedNodeId)</span>
+                                </div>
+                                @if (selAttrs.Count > 0)
+                                {
+                                    <table class="gs-table">
+                                        <thead><tr><th>Attribute</th><th>Value</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var attr in selAttrs)
+                                            {
+                                                <tr>
+                                                    <td style="font-family:var(--font-mono); color:var(--accent-text);">@attr.Key</td>
+                                                    <td style="font-family:var(--font-mono);">@attr.Value</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                }
+                                else
+                                {
+                                    <div style="font-size:0.78rem; color:var(--text-muted);">No attributes on selected element.</div>
+                                }
+                            </div>
+                        }
+
+                        @if (State.MatchedNodes.Count == 0)
+                        {
+                            <div style="color:var(--text-muted); padding:12px 0;">
+                                No elements match the current selector. Open <strong>? Help</strong> to test interactive cheatsheet selectors.
+                            </div>
+                        }
+                        else
+                        {
+                            @for (int idx = 0; idx < State.MatchedNodes.Count; idx++)
+                            {
+                                var node = State.MatchedNodes[idx];
+                                bool isActive = node.NodeId == State.SelectedNodeId;
+                                <div class="gs-match-card @(isActive ? "active" : "")"
+                                     @onclick="() => State.SelectNode(node.NodeId)"
+                                     data-testid="matched-node-card-@idx">
+                                    <div class="gs-match-header">
+                                        <span class="gs-tag-name">&lt;@node.TagName&gt; <span style="color:var(--text-muted);">#@node.NodeId</span></span>
+                                        <span style="color:var(--text-secondary);">@node.AttributeCount attrs</span>
+                                    </div>
+                                    <div class="gs-match-text">@(State.Document?.GetNormalizedText(node.NodeId) ?? node.Text)</div>
+                                </div>
+                            }
+                        }
+                    }
+                    else if (State.ActiveRightTab == "tables")
+                    {
+                        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; align-items:center;">
+                            <button type="button" class="gs-btn gs-btn-sm" @onclick="CopyCsvAsync" title="Copy CSV export to clipboard" data-testid="export-csv-btn">Export CSV</button>
+                            <button type="button" class="gs-btn gs-btn-sm" @onclick="CopyJsonAsync" title="Copy JSON export to clipboard" data-testid="export-json-btn">Export JSON</button>
+                            <button type="button" class="gs-btn gs-btn-sm" @onclick="CopyCSharpAsync" title="Copy C# Glacier.Scrape snippet to clipboard" data-testid="export-csharp-btn">Copy C# Snippet</button>
+                            @if (!string.IsNullOrEmpty(State.CopyNotification))
+                            {
+                                <span class="gs-status-pill" data-testid="export-status">@State.CopyNotification</span>
+                            }
+                        </div>
+
+                        @if (State.ExtractedTables.Count > 0)
+                        {
+                            var tbl = State.ExtractedTables[0];
+                            <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Extracted HTML Table (@tbl.Rows.Count rows)</h4>
+                            <div style="overflow:auto; margin-bottom:12px;">
+                                <table class="gs-table" data-testid="extracted-table-grid">
+                                    <thead>
+                                        <tr>
+                                            @foreach (var h in tbl.Headers)
+                                            {
+                                                <th>@h</th>
+                                            }
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var row in tbl.Rows)
+                                        {
+                                            <tr>
+                                                @foreach (var cell in row)
+                                                {
+                                                    <td>@cell</td>
+                                                }
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+
+                        <div class="gs-card" style="margin-bottom:10px;">
+                            <div style="display:flex; justify-content:space-between; align-items:center;">
+                                <strong>Declarative ScrapeSchema Preview</strong>
+                                <button type="button" class="gs-btn gs-btn-sm gs-btn-primary" @onclick="State.EvaluateSchemaPreview" data-testid="run-schema-btn">Run Schema</button>
+                            </div>
+                            <input type="text"
+                                   class="gs-input gs-input-mono"
+                                   placeholder="Item selector (e.g. article.product-card)"
+                                   @bind="State.SchemaItemSelector"
+                                   title="Repeating container CSS selector" />
+                            <textarea class="gs-textarea"
+                                      rows="3"
+                                      @bind="State.SchemaFieldsSpec"
+                                      title="One field per line: name=selector[@@attr]"></textarea>
+
+                            @if (State.SchemaResult is not null && State.SchemaResult.Records.Count > 0)
+                            {
+                                <pre class="gs-code-block" data-testid="schema-json-preview">@State.SchemaResult.ToJson()</pre>
+                            }
+                        </div>
+
+                        <div>
+                            <div style="font-size:0.75rem; color:var(--text-secondary); margin-bottom:4px;">Generated C# Snippet</div>
+                            <pre class="gs-code-block" data-testid="csharp-snippet-preview">@State.GenerateCSharpSnippet()</pre>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (State.Metadata is not null)
+                        {
+                            <div class="gs-card" style="margin-bottom:10px;" data-testid="metadata-panel">
+                                <strong>Page Metadata &amp; OpenGraph</strong>
+                                <div><strong>Title:</strong> @(State.Metadata.Title ?? "(none)")</div>
+                                <div><strong>Description:</strong> @(State.Metadata.Description ?? "(none)")</div>
+                                <div><strong>Canonical:</strong> @(State.Metadata.CanonicalUrl ?? "(none)")</div>
+                                @if (State.Metadata.OpenGraph.Count > 0)
+                                {
+                                    <table class="gs-table">
+                                        <thead><tr><th>Property</th><th>Content</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var og in State.Metadata.OpenGraph)
+                                            {
+                                                <tr><td style="font-family:var(--font-mono);">@og.Key</td><td>@og.Value</td></tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                }
+                                @if (State.Metadata.JsonLd.Count > 0)
+                                {
+                                    <div><strong>JSON-LD (@State.Metadata.JsonLd.Count):</strong></div>
+                                    @foreach (var ld in State.Metadata.JsonLd)
+                                    {
+                                        <pre class="gs-code-block">@ld</pre>
+                                    }
+                                }
+                            </div>
+                        }
+
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Extracted Links (@State.ExtractedLinks.Count)</h4>
+                        <table class="gs-table" data-testid="links-table">
+                            <thead><tr><th>Tag</th><th>URL</th><th>Text</th></tr></thead>
+                            <tbody>
+                                @foreach (var link in State.ExtractedLinks)
+                                {
+                                    <tr>
+                                        <td style="font-family:var(--font-mono);">@link.TagName</td>
+                                        <td style="font-family:var(--font-mono);">@link.Url</td>
+                                        <td>@link.Text</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </section>
+        </div>
+    }
+    else
+    {
+        <!-- Polite Crawl Simulator & Robots.txt Tester -->
+        <div class="gs-crawl-workspace" data-testid="crawl-simulator-view">
+            <section class="gs-card">
+                <h3 style="margin:0; color:var(--accent-text);">Robots.txt Policy Tester (RFC 9309)</h3>
+                <textarea class="gs-textarea"
+                          rows="8"
+                          @bind="State.RobotsTxtInput"
+                          title="Paste robots.txt rules to evaluate"
+                          aria-label="Robots.txt policy rules"></textarea>
+
+                <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px;">
+                    <input type="text"
+                           class="gs-input gs-input-mono"
+                           @bind="State.RobotsUserAgent"
+                           placeholder="User-agent"
+                           title="Crawler User-Agent token"
+                           aria-label="Crawler User-Agent"
+                           data-testid="robots-ua-input" />
+                    <input type="text"
+                           class="gs-input gs-input-mono"
+                           @bind="State.RobotsTestPath"
+                           placeholder="/path"
+                           title="Path and query to test"
+                           aria-label="Robots test path"
+                           data-testid="robots-path-input" />
+                    <button type="button"
+                            class="gs-btn gs-btn-primary"
+                            @onclick="State.EvaluateRobots"
+                            data-testid="robots-test-btn">
+                        Test Path
+                    </button>
+                </div>
+
+                @if (State.RobotsVerdict is not null)
+                {
+                    <div class="gs-code-block" data-testid="robots-verdict">@("Verdict: ")<span class="@(State.RobotsVerdict.Allowed ? "gs-verdict-allow" : "gs-verdict-disallow")">@(State.RobotsVerdict.Allowed ? "ALLOW" : "DISALLOW")</span>@($"\nMatched Group: {State.RobotsVerdict.MatchedUserAgent}\nMatched Rule:  {State.RobotsVerdict.MatchedRule ?? "(default allow)"}\nCrawl-delay:   {(State.RobotsVerdict.CrawlDelay.HasValue ? $"{State.RobotsVerdict.CrawlDelay.Value.TotalSeconds:0.##}s" : "none")}")</div>
+                }
+            </section>
+
+            <section class="gs-card">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h3 style="margin:0; color:var(--accent-text);">Polite Crawl Simulator (Offline Virtual Site)</h3>
+                    <button type="button"
+                            class="gs-btn gs-btn-primary"
+                            disabled="@State.IsCrawling"
+                            @onclick="State.RunSimulatedCrawlAsync"
+                            data-testid="run-crawl-sim-btn">
+                        @(State.IsCrawling ? "Crawling..." : "Run Simulation")
+                    </button>
+                </div>
+
+                <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">
+                    <label style="font-size:0.74rem; color:var(--text-secondary);">
+                        Max Pages
+                        <input type="number" class="gs-input gs-input-mono" style="width:100%;" @bind="State.CrawlMaxPages" />
+                    </label>
+                    <label style="font-size:0.74rem; color:var(--text-secondary);">
+                        Max Depth
+                        <input type="number" class="gs-input gs-input-mono" style="width:100%;" @bind="State.CrawlMaxDepth" />
+                    </label>
+                    <label style="font-size:0.74rem; color:var(--text-secondary);">
+                        Concurrency
+                        <input type="number" class="gs-input gs-input-mono" style="width:100%;" @bind="State.CrawlConcurrency" />
+                    </label>
+                    <label style="font-size:0.74rem; color:var(--text-secondary);">
+                        Delay (ms)
+                        <input type="number" class="gs-input gs-input-mono" style="width:100%;" @bind="State.CrawlDelayMs" />
+                    </label>
+                </div>
+
+                @if (State.LastCrawlReport is not null)
+                {
+                    <div style="font-family:var(--font-mono); font-size:0.78rem; color:var(--text-secondary);" data-testid="crawl-summary">
+                        Crawled <strong>@State.LastCrawlReport.Pages.Count</strong> pages in <strong>@State.LastCrawlReport.TotalElapsed.TotalMilliseconds.ToString("F1") ms</strong> · Skipped by robots.txt: <strong>@State.LastCrawlReport.SkippedByRobots.Count</strong>
+                    </div>
+                    <div style="overflow:auto; flex:1;">
+                        <table class="gs-table" data-testid="crawl-results-table">
+                            <thead><tr><th>Status</th><th>Depth</th><th>URL</th><th>Title</th><th>ms</th></tr></thead>
+                            <tbody>
+                                @foreach (var p in State.LastCrawlReport.Pages)
+                                {
+                                    <tr>
+                                        <td>@p.StatusCode</td>
+                                        <td>@p.Depth</td>
+                                        <td style="font-family:var(--font-mono);">@p.Url</td>
+                                        <td>@(p.Title ?? "")</td>
+                                        <td>@p.ElapsedMs.ToString("F1")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else
+                {
+                    <div style="color:var(--text-muted); font-size:0.82rem;">
+                        Click <strong>Run Simulation</strong> to exercise bounded concurrency, robots.txt exclusion, per-host rate limiting, and canonical URL deduplication offline.
+                    </div>
+                }
+            </section>
+        </div>
+    }
+
+    <HelpDrawer State="State" />
+</div>
+
+@code {
+    private DotNetObjectReference<GlacierScrapeMain>? _dotNetRef;
+
+    protected override void OnInitialized()
+    {
+        State.Changed += OnStateChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("glacierScrape.registerShortcuts", _dotNetRef);
+                await JS.InvokeVoidAsync("glacierScrape.setTheme", State.Theme);
+                await JS.InvokeVoidAsync("glacierScrape.setZoom", State.ZoomPercent);
+            }
+            catch
+            {
+                // Safe in headless/bunit contexts without JS script loaded
+            }
+        }
+    }
+
+    [JSInvokable]
+    public void OnShortcut(string action)
+    {
+        if (action == "toggle-help")
+        {
+            State.ToggleHelp();
+        }
+        else if (action == "escape" && State.IsHelpOpen)
+        {
+            State.CloseHelp();
+        }
+    }
+
+    private void OnStateChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnSampleSelected(ChangeEventArgs e)
+    {
+        string? id = e.Value?.ToString();
+        if (!string.IsNullOrWhiteSpace(id))
+            State.LoadSample(id);
+    }
+
+    private void OnHtmlEdited(ChangeEventArgs e)
+    {
+        State.SetHtmlSource(e.Value?.ToString() ?? string.Empty);
+    }
+
+    private void OnSelectorInput(ChangeEventArgs e)
+    {
+        State.SetCssSelector(e.Value?.ToString() ?? string.Empty);
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        State.ToggleTheme();
+        try
+        {
+            await JS.InvokeVoidAsync("glacierScrape.setTheme", State.Theme);
+        }
+        catch { }
+    }
+
+    private async Task CycleZoomAsync()
+    {
+        State.CycleZoom();
+        try
+        {
+            await JS.InvokeVoidAsync("glacierScrape.setZoom", State.ZoomPercent);
+        }
+        catch { }
+    }
+
+    private async Task CopyCsvAsync()
+    {
+        string csv = State.ExportCsv();
+        await CopyWithFeedbackAsync(csv, "Copied CSV");
+    }
+
+    private async Task CopyJsonAsync()
+    {
+        string json = State.ExportJson();
+        await CopyWithFeedbackAsync(json, "Copied JSON");
+    }
+
+    private async Task CopyCSharpAsync()
+    {
+        string code = State.GenerateCSharpSnippet();
+        await CopyWithFeedbackAsync(code, "Copied C# snippet");
+    }
+
+    private async Task CopyWithFeedbackAsync(string text, string label)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("glacierScrape.copyText", text);
+        }
+        catch { }
+        State.SetCopyNotification($"{label} ({text.Length} chars)");
+    }
+
+    private static string FormatMicros(double us) =>
+        us >= 1000.0 ? $"{us / 1000.0:F2} ms" : $"{us:F1} us";
+
+    public void Dispose()
+    {
+        State.Changed -= OnStateChanged;
+        _dotNetRef?.Dispose();
+    }
+}

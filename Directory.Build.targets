@@ -1,0 +1,15 @@
+<Project>
+  <Target Name="_FallbackOfflineILLinkPack"
+          BeforeTargets="ProcessFrameworkReferences"
+          Condition="'$(TargetFramework)' == 'net10.0'">
+    <PropertyGroup>
+      <_OfflineNuGetRoot Condition="'$(NuGetPackageRoot)' != ''">$(NuGetPackageRoot)</_OfflineNuGetRoot>
+      <_OfflineNuGetRoot Condition="'$(_OfflineNuGetRoot)' == ''">$(USERPROFILE)\.nuget\packages\</_OfflineNuGetRoot>
+    </PropertyGroup>
+    <ItemGroup Condition="!Exists('$(_OfflineNuGetRoot)microsoft.net.illink.tasks\10.0.16\microsoft.net.illink.tasks.nuspec') And Exists('$(_OfflineNuGetRoot)microsoft.net.illink.tasks\10.0.15\microsoft.net.illink.tasks.nuspec')">
+      <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks"
+                       Condition="'%(KnownILLinkPack.TargetFramework)' == 'net10.0' And '%(KnownILLinkPack.ILLinkPackVersion)' == '10.0.16'"
+                       ILLinkPackVersion="10.0.15" />
+    </ItemGroup>
+  </Target>
+</Project>

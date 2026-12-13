@@ -1,0 +1,156 @@
+@namespace Glacier.Scrape.App.Components
+@using Glacier.Scrape.App.Services
+@using Glacier.Scrape.Samples
+
+@if (State.IsHelpOpen)
+{
+    <div class="gs-drawer-backdrop" @onclick="State.CloseHelp" data-testid="help-drawer-backdrop">
+        <aside class="gs-help-drawer" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Glacier Scrape Inspector Help">
+            <div class="gs-help-header">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <GlacierBrandMark SizePx="18" Decorative="true" />
+                    <strong>Glacier Scrape Help &amp; Cheatsheet</strong>
+                </div>
+                <button type="button" class="gs-btn gs-btn-sm" @onclick="State.CloseHelp" title="Close Help (Esc)" aria-label="Close Help Drawer" data-testid="help-close-btn">Close</button>
+            </div>
+
+            <div class="gs-help-body">
+                <input type="search"
+                       class="gs-input"
+                       placeholder="Search selectors, recipes, shortcuts, robots.txt..."
+                       aria-label="Search help topics"
+                       value="@State.HelpSearchQuery"
+                       @oninput="OnSearchInput"
+                       data-testid="help-search-input" />
+
+                @if (MatchesFilter("css selector cheatsheet tag class id attribute combinator pseudo nth-child not empty"))
+                {
+                    <section>
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Interactive CSS Selector Cheatsheet (Click to Test Live)</h4>
+                        <div style="display:flex; flex-wrap:wrap; gap:4px;">
+                            @foreach (var item in SelectorCheatsheet.Where(s => MatchesFilter(s.Selector + " " + s.Label)))
+                            {
+                                <button type="button"
+                                        class="gs-chip-btn"
+                                        title="@item.Label"
+                                        data-testid="cheatsheet-@item.Key"
+                                        @onclick="() => State.TestSelectorFromHelp(item.Selector)">
+                                    <span>@item.Selector</span>
+                                    <span style="opacity:0.75; font-family:var(--font-sans);">(@item.Label)</span>
+                                </button>
+                            }
+                        </div>
+                    </section>
+                }
+
+                @if (MatchesFilter("sample offline html ecommerce financial news docs"))
+                {
+                    <section>
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Built-In Offline Sample Pages</h4>
+                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                            @foreach (var sample in SampleHtmlCatalog.Pages)
+                            {
+                                <button type="button"
+                                        class="gs-sample-card"
+                                        @onclick="() => LoadSampleAndClose(sample.Id)"
+                                        data-testid="help-sample-@sample.Id">
+                                    <div style="font-weight:600;">@sample.Title</div>
+                                    <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">@sample.Category · @sample.Description</div>
+                                </button>
+                            }
+                        </div>
+                    </section>
+                }
+
+                @if (MatchesFilter("polite crawl robots.txt allow disallow crawl-delay backoff deduplication"))
+                {
+                    <section>
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Polite Crawling &amp; robots.txt Guide</h4>
+                        <ul style="margin:0; padding-left:18px; color:var(--text-secondary); line-height:1.5;">
+                            <li><strong>Specificity:</strong> Longest matching <code>Allow</code>/<code>Disallow</code> path wins; <code>Allow</code> wins equal-length ties.</li>
+                            <li><strong>Rate Limiting:</strong> Per-host token bucket enforces <code>Crawl-delay</code> and <code>MinDelayPerHost</code>.</li>
+                            <li><strong>Retries:</strong> Exponential backoff on HTTP 429 and 5xx responses, honoring <code>Retry-After</code>.</li>
+                            <li><strong>Deduplication:</strong> Normalizes scheme, host, default ports, and fragments before frontier enqueue.</li>
+                        </ul>
+                    </section>
+                }
+
+                @if (MatchesFilter("c# cli recipe code snippet glacier-scrape select table crawl run"))
+                {
+                    <section>
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">C# &amp; CLI Recipes</h4>
+                        <pre class="gs-code-block">// Zero-alloc UTF-8 span tokenization
+var tok = new HtmlSpanTokenizer(utf8Bytes);
+while (tok.Read()) { /* 0 B heap alloc */ }
+
+// Arena DOM + CSS Selector + Table CSV
+var doc = CompactHtmlDocument.Parse(html);
+var prices = doc.QuerySelectorAll("article.product-card .price");
+var tables = StructuredExtractor.ExtractTables(doc);
+string csv = tables[0].ToCsv();
+
+# CLI quick pipelines
+glacier-scrape select sample:ecommerce ".product-card .price" --json
+glacier-scrape table sample:financial --format csv
+glacier-scrape robots sample:ecommerce --test-path /cart</pre>
+                    </section>
+                }
+
+                @if (MatchesFilter("keyboard shortcuts f1 escape ctrl l"))
+                {
+                    <section>
+                        <h4 style="margin:0 0 6px 0; color:var(--accent-text);">Keyboard Shortcuts</h4>
+                        <table class="gs-table">
+                            <thead>
+                                <tr><th>Shortcut</th><th>Action</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr><td><code>?</code> or <code>F1</code></td><td>Open / Close Help Drawer</td></tr>
+                                <tr><td><code>Ctrl + L</code></td><td>Focus CSS Selector Bar</td></tr>
+                                <tr><td><code>Esc</code></td><td>Close Help Drawer</td></tr>
+                            </tbody>
+                        </table>
+                    </section>
+                }
+            </div>
+        </aside>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ScrapeInspectorState State { get; set; } = default!;
+
+    private sealed record CheatsheetEntry(string Key, string Selector, string Label);
+
+    private static readonly CheatsheetEntry[] SelectorCheatsheet =
+    [
+        new("class", ".product-card", "Class match"),
+        new("attr-eq", "article[data-in-stock=\"true\"]", "Exact attribute"),
+        new("attr-prefix", "a[href^=\"/p/\"]", "Prefix ^="),
+        new("child", ".product-grid > article", "Direct child >"),
+        new("adj", "h1 + div", "Adjacent +"),
+        new("nth", "article:nth-child(odd)", "Odd children"),
+        new("not", "article:not(.clearance)", "Negation :not()"),
+        new("empty", "div:empty", "Empty elements"),
+        new("union", "h1, h2.title", "Comma union")
+    ];
+
+    private void OnSearchInput(ChangeEventArgs e)
+    {
+        State.HelpSearchQuery = e.Value?.ToString() ?? string.Empty;
+    }
+
+    private bool MatchesFilter(string haystack)
+    {
+        if (string.IsNullOrWhiteSpace(State.HelpSearchQuery))
+            return true;
+        return haystack.Contains(State.HelpSearchQuery.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void LoadSampleAndClose(string id)
+    {
+        State.LoadSample(id);
+        State.SetMainTab("inspector");
+        State.CloseHelp();
+    }
+}

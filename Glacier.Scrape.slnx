@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/Glacier.Scrape/Glacier.Scrape.csproj" />
+  <Project Path="src/Glacier.Scrape.Cli/Glacier.Scrape.Cli.csproj" />
+  <Project Path="src/Glacier.Scrape.App/Glacier.Scrape.App.csproj" />
+  <Project Path="tests/Glacier.Scrape.Tests/Glacier.Scrape.Tests.csproj" />
+  <Project Path="benchmarks/Glacier.Scrape.Benchmarks/Glacier.Scrape.Benchmarks.csproj" />
+</Solution>

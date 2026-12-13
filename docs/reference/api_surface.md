@@ -1,0 +1,71 @@
+# Reference: Glacier.Scrape Public API Surface
+
+---
+
+## `Glacier.Scrape.Html`
+
+### `HtmlSpanTokenizer` (`ref struct`)
+- `HtmlSpanTokenizer(ReadOnlySpan<byte> html)` — Constructs a zero-allocation UTF-8 HTML5 scanner.
+- `bool Read()` — Advances to the next token (`StartTag`, `EndTag`, `SelfClosingTag`, `Text`, `Comment`, `DocType`, `CData`).
+- `HtmlTokenKind Kind` — Token category of the current slice.
+- `ReadOnlySpan<byte> Name` — Element tag name slice for tag tokens.
+- `ReadOnlySpan<byte> RawAttributes` — Unparsed attribute slice inside the tag.
+- `ReadOnlySpan<byte> Value` — Text, comment, doctype, or CDATA slice.
+- `HtmlAttributeEnumerator EnumerateAttributes()` — Yields `HtmlAttributeSpan` slices without allocation.
+
+### `HtmlCharSpanTokenizer` (`ref struct`)
+- `HtmlCharSpanTokenizer(ReadOnlySpan<char> html)` — Zero-allocation UTF-16 character span scanner with identical semantics.
+
+### `HtmlEntityDecoder` (`static class`)
+- `int Decode(ReadOnlySpan<byte> input, Span<byte> destination)` — Decodes named, decimal, and hex entities into UTF-8 bytes.
+- `int Decode(ReadOnlySpan<char> input, Span<char> destination)` — Decodes entities into UTF-16 chars.
+- `string DecodeToString(ReadOnlySpan<char> input)` — Returns a decoded string.
+
+---
+
+## `Glacier.Scrape.Dom`
+
+### `CompactHtmlDocument`
+- `static CompactHtmlDocument Parse(string html)`
+- `static CompactHtmlDocument Parse(ReadOnlySpan<char> html)`
+- `static CompactHtmlDocument Parse(ReadOnlySpan<byte> utf8Html)`
+- `int NodeCount`, `int ElementCount`, `int RootIndex`, `string Text`
+- `ReadOnlySpan<char> GetTagName(int nodeId)`
+- `string? GetAttribute(int nodeId, ReadOnlySpan<char> name)`
+- `bool TryGetAttribute(int nodeId, ReadOnlySpan<char> name, out ReadOnlySpan<char> value)`
+- `bool HasClass(int nodeId, ReadOnlySpan<char> className)`
+- `CompactHtmlNode? QuerySelector(string selector)`
+- `IReadOnlyList<CompactHtmlNode> QuerySelectorAll(string selector)`
+
+---
+
+## `Glacier.Scrape.Selectors`
+
+### `CssSelectorEngine`
+- `static CompiledCssSelector Compile(string selector)` — Compiles and caches a CSS selector list.
+- `static bool TryCompile(string selector, out CompiledCssSelector? compiled, out string? error)`
+
+### Supported Selector Grammar
+- Type (`div`), universal (`*`), ID (`#id`), class (`.cls`).
+- Attributes: `[a]`, `[a=v]`, `[a^=v]`, `[a$=v]`, `[a*=v]`, `[a~=v]`, `[a|=v]` with optional `i`/`s` flags.
+- Combinators: descendant (` `), child (`>`), adjacent (`+`), general sibling (`~`), union (`,`).
+- Pseudo-classes: `:first-child`, `:last-child`, `:only-child`, `:nth-child(an+b)`, `:empty`, `:not(...)`.
+
+---
+
+## `Glacier.Scrape.Extract`
+
+### `StructuredExtractor`
+- `IReadOnlyList<ExtractedTable> ExtractTables(CompactHtmlDocument doc, string tableSelector = "table")`
+- `IReadOnlyList<ExtractedLink> ExtractLinks(CompactHtmlDocument doc, Uri? baseUri = null)`
+- `PageMetadata ExtractMetadata(CompactHtmlDocument doc, Uri? baseUri = null)`
+- `SchemaExtractionResult ExtractSchema(CompactHtmlDocument doc, ScrapeSchema schema)`
+
+---
+
+## `Glacier.Scrape.Crawl`
+
+### `RobotsTxtParser` & `PoliteCrawler`
+- `RobotsTxtDocument RobotsTxtParser.Parse(string content)`
+- `RobotsEvaluation RobotsTxtDocument.Evaluate(string userAgent, string pathAndQuery)`
+- `Task<CrawlReport> PoliteCrawler.CrawlAsync(string seedUrl, CancellationToken cancellationToken = default)`

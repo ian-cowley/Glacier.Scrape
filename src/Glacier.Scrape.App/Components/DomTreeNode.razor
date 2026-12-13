@@ -1,0 +1,98 @@
+@namespace Glacier.Scrape.App.Components
+@using Glacier.Scrape.Dom
+@using Glacier.Scrape.App.Services
+
+@if (Document is not null && NodeId >= 0 && NodeId < Document.NodeCount)
+{
+    var kind = Document.GetKind(NodeId);
+    if (kind == CompactNodeKind.Element)
+    {
+        bool hasChildElements = HasElementChildren();
+        bool isExpanded = State.ExpandedNodeIds.Contains(NodeId);
+        bool isMatched = State.MatchedNodeIds.Contains(NodeId);
+        bool isSelected = State.SelectedNodeId == NodeId;
+        string tag = Document.GetTagName(NodeId).ToString();
+        string? idAttr = Document.GetAttribute(NodeId, "id");
+        string? clsAttr = Document.GetAttribute(NodeId, "class");
+
+        <div class="gs-tree-row @(isMatched ? "matched" : "") @(isSelected ? "selected" : "")"
+             style="padding-left: @(IndentPx)px;"
+             @onclick="() => State.SelectNode(NodeId)"
+             data-testid="dom-node-@NodeId">
+            @if (hasChildElements)
+            {
+                <button type="button"
+                        class="gs-tree-toggle"
+                        title="@(isExpanded ? "Collapse" : "Expand")"
+                        aria-label="@(isExpanded ? $"Collapse {tag}" : $"Expand {tag}")"
+                        @onclick:stopPropagation="true"
+                        @onclick="() => State.ToggleExpandNode(NodeId)">
+                    @(isExpanded ? "▼" : "▶")
+                </button>
+            }
+            else
+            {
+                <span class="gs-tree-toggle">•</span>
+            }
+
+            <span class="gs-tag-name">&lt;@tag&gt;</span>
+            @if (!string.IsNullOrEmpty(idAttr))
+            {
+                <span class="gs-attr-inline">#@idAttr</span>
+            }
+            @if (!string.IsNullOrEmpty(clsAttr))
+            {
+                <span class="gs-attr-inline">.@clsAttr.Replace(" ", ".")</span>
+            }
+            @if (isMatched)
+            {
+                <span class="gs-match-badge">MATCH</span>
+            }
+        </div>
+
+        @if (isExpanded)
+        {
+            int child = Document.GetFirstChildId(NodeId);
+            while (child >= 0)
+            {
+                if (Document.GetKind(child) == CompactNodeKind.Element)
+                {
+                    <DomTreeNode Document="Document" NodeId="child" State="State" IndentPx="IndentPx + 14" />
+                }
+                child = Document.GetNextSiblingId(child);
+            }
+        }
+    }
+    else if (kind == CompactNodeKind.Document)
+    {
+        int child = Document.GetFirstChildId(NodeId);
+        while (child >= 0)
+        {
+            if (Document.GetKind(child) == CompactNodeKind.Element)
+            {
+                <DomTreeNode Document="Document" NodeId="child" State="State" IndentPx="4" />
+            }
+            child = Document.GetNextSiblingId(child);
+        }
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public CompactHtmlDocument? Document { get; set; }
+    [Parameter] public int NodeId { get; set; }
+    [Parameter, EditorRequired] public ScrapeInspectorState State { get; set; } = default!;
+    [Parameter] public int IndentPx { get; set; } = 4;
+
+    private bool HasElementChildren()
+    {
+        if (Document is null) return false;
+        int child = Document.GetFirstChildId(NodeId);
+        while (child >= 0)
+        {
+            if (Document.GetKind(child) == CompactNodeKind.Element)
+                return true;
+            child = Document.GetNextSiblingId(child);
+        }
+        return false;
+    }
+}
