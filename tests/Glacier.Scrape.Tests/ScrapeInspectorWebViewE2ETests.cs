@@ -9,7 +9,15 @@ namespace Glacier.Scrape.Tests;
 [Trait("Category", "E2E")]
 public sealed class ScrapeInspectorWebViewE2ETests
 {
-    private const string ScreenshotDir = @"C:\Users\spuri\.gemini\antigravity\brain\21afa1a5-90e6-4c24-af58-1d50ddfcba83";
+    private static readonly string ScreenshotDir = ResolveScreenshotDir();
+
+    private static string ResolveScreenshotDir()
+    {
+        string? overrideDir = Environment.GetEnvironmentVariable("GLACIER_E2E_SCREENSHOT_DIR");
+        return !string.IsNullOrWhiteSpace(overrideDir)
+            ? overrideDir
+            : Path.Combine(Path.GetTempPath(), "glacier-scrape-e2e");
+    }
 
     private static int GetFreeTcpPort()
     {
