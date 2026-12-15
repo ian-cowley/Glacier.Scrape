@@ -1,6 +1,6 @@
 # Glacier.Scrape Benchmarks
 
-All measurements below come from live executions on this workstation.
+All measurements below come from live `v2.0.0` Release executions on this workstation.
 
 ---
 
@@ -14,14 +14,18 @@ All measurements below come from live executions on this workstation.
 
 ---
 
-## BenchmarkDotNet Summary (16x E-Commerce Catalog & Financial Table)
+## BenchmarkDotNet Summary (16x E-Commerce Catalog, Financial Table, News Readability, 200-URL Sitemap & Bloom)
 
 | Method | Mean | Error | StdDev | Gen0 | Gen1 | Allocated |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `TokenizeUtf8_ZeroAlloc` | 43.862 us | 10.986 us | 0.6022 us | - | - | 0 B |
-| `ParseCompactDom` | 80.766 us | 17.577 us | 0.9634 us | 40.8936 | 13.5498 | 343,888 B |
-| `QueryCompiledCssSelector` | 9.327 us | 4.599 us | 0.2521 us | 0.0916 | - | 864 B |
-| `ExtractTableToCsv` | 3.174 us | 11.609 us | 0.6363 us | 1.6365 | 0.0191 | 13,704 B |
+| `TokenizeUtf8_ZeroAlloc` | 40,122.88 ns | 493.775 ns | 27.065 ns | - | - | 0 B |
+| `ParseCompactDom` | 77,882.32 ns | 13,968.451 ns | 765.658 ns | 40.8936 | 13.5498 | 343,888 B |
+| `QueryCompiledCssSelector` | 9,101.34 ns | 10,282.735 ns | 563.631 ns | 0.0916 | - | 864 B |
+| `ExtractTableToCsv` | 2,469.40 ns | 2,905.995 ns | 159.287 ns | 1.6365 | 0.0191 | 13,704 B |
+| `ExtractMainContent` | 10,076.46 ns | 6,928.135 ns | 379.754 ns | 2.1057 | 0.0153 | 17,736 B |
+| `ConvertToMarkdown` | 13,323.97 ns | 3,274.348 ns | 179.478 ns | 3.7842 | 0.0458 | 31,712 B |
+| `ParseSitemapXml_200Urls` | 57,117.81 ns | 7,684.979 ns | 421.240 ns | 7.9956 | 0.7935 | 67,192 B |
+| `UrlBloomFilterContains` | 63.47 ns | 4.590 ns | 0.252 ns | - | - | 0 B |
 
 ---
 
@@ -29,9 +33,9 @@ All measurements below come from live executions on this workstation.
 
 | Operation | Latency | Throughput / Scope | Steady-State Allocation |
 | :--- | ---: | :--- | ---: |
-| `HtmlSpanTokenizer` (UTF-8, 32.1 KB) | 77.57 us/doc | 403.7 MB/s | 0 B total (5,000 docs) |
-| `CompactHtmlDocument.Parse` | 0.505 ms/doc | 600 elements | Single SoA arena per doc |
-| `CssSelectorEngine.Match` | 53.10 us/query | 45 matched nodes | Compiled right-to-left scan |
+| `HtmlSpanTokenizer` (UTF-8, 32.1 KB) | 76.59 us/doc | 408.9 MB/s | 0 B total (5,000 docs) |
+| `CompactHtmlDocument.Parse` | 0.479 ms/doc | 600 elements | Single SoA arena per doc |
+| `CssSelectorEngine.Match` | 53.95 us/query | 45 matched nodes | Compiled right-to-left scan |
 
 ---
 
@@ -48,8 +52,8 @@ All measurements below come from live executions on this workstation.
 
 ```bash
 # Run the built-in CLI zero-alloc microbenchmark
-dotnet run --project src/Glacier.Scrape.Cli -c Release --no-build -- bench --iterations 5000 --size-kb 32
+dotnet run --project src/Glacier.Scrape.Cli -c Release --no-build -p:NuGetAudit=false -- bench --iterations 5000 --size-kb 32
 
 # Run the BenchmarkDotNet suite
-dotnet run --project benchmarks/Glacier.Scrape.Benchmarks -c Release --no-build -- --filter * --job short --inProcess
+dotnet run --project benchmarks/Glacier.Scrape.Benchmarks -c Release -p:NuGetAudit=false -- --filter * --job short --inProcess
 ```

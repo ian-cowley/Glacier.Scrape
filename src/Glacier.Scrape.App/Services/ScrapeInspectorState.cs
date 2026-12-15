@@ -20,7 +20,7 @@ public sealed class ScrapeInspectorState
     public string Theme { get; private set; } = "dark";
     public int ZoomPercent { get; private set; } = 100;
     public string ActiveMainTab { get; private set; } = "inspector"; // "inspector" | "crawl"
-    public string ActiveRightTab { get; private set; } = "matches";  // "matches" | "tables" | "metadata"
+    public string ActiveRightTab { get; private set; } = "matches";  // "matches" | "tables" | "metadata" | "markdown"
 
     public string SelectedSampleId { get; private set; } = "ecommerce";
     public string FetchUrl { get; set; } = "https://example.com";
@@ -40,6 +40,10 @@ public sealed class ScrapeInspectorState
     public IReadOnlyList<ExtractedTable> ExtractedTables { get; private set; } = Array.Empty<ExtractedTable>();
     public IReadOnlyList<ExtractedLink> ExtractedLinks { get; private set; } = Array.Empty<ExtractedLink>();
     public PageMetadata? Metadata { get; private set; }
+    public bool MarkdownUseReadability { get; set; } = true;
+    public bool MarkdownIncludeFrontmatter { get; set; }
+    public MarkdownDocumentResult? MarkdownResult { get; private set; }
+    public string MarkdownPreview => MarkdownResult?.Markdown ?? string.Empty;
 
     public string SchemaItemSelector { get; set; } = "article.product-card";
     public string SchemaFieldsSpec { get; set; } = "title=.title\nprice=.price\nsku=.@data-sku";
@@ -63,8 +67,31 @@ public sealed class ScrapeInspectorState
     public int CrawlMaxDepth { get; set; } = 2;
     public int CrawlConcurrency { get; set; } = 2;
     public int CrawlDelayMs { get; set; } = 25;
+    public bool CrawlDiscoverSitemaps { get; set; }
+    public bool CrawlUseBloomFilter { get; set; } = true;
     public bool IsCrawling { get; private set; }
     public CrawlReport? LastCrawlReport { get; private set; }
+
+    // Sitemap & RSS/Atom Feed Parser Tester
+    public string DiscoveryMode { get; set; } = "sitemap";
+    public string DiscoveryXmlInput { get; set; } = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url>
+            <loc>https://sim.glaciersoftware.dev/</loc>
+            <lastmod>2026-12-01</lastmod>
+            <priority>1.0</priority>
+          </url>
+          <url>
+            <loc>https://sim.glaciersoftware.dev/catalog</loc>
+            <changefreq>daily</changefreq>
+            <priority>0.8</priority>
+          </url>
+        </urlset>
+        """;
+    public SitemapDocument? ParsedSitemap { get; private set; }
+    public FeedDocument? ParsedFeed { get; private set; }
+    public string? DiscoveryError { get; private set; }
 
     // Help Drawer
     public bool IsHelpOpen { get; private set; }
@@ -79,6 +106,7 @@ public sealed class ScrapeInspectorState
         {
             LoadSample("ecommerce");
         }
+        ParseDiscoveryXml();
     }
 
     public void ToggleTheme()
@@ -189,6 +217,7 @@ public sealed class ScrapeInspectorState
         ExtractedTables = Array.Empty<ExtractedTable>();
         ExtractedLinks = Array.Empty<ExtractedLink>();
         Metadata = null;
+        MarkdownResult = null;
         SchemaResult = null;
         SelectorError = null;
         ParseDurationUs = 0;
@@ -338,6 +367,90 @@ public sealed class ScrapeInspectorState
         return "[]";
     }
 
+    public string ExportMarkdown() => MarkdownPreview;
+
+    public void RefreshMarkdownPreview()
+    {
+        if (Document is null)
+        {
+            MarkdownResult = null;
+            NotifyChanged();
+            return;
+        }
+
+        Uri.TryCreate(FetchUrl, UriKind.Absolute, out Uri? baseUri);
+        MarkdownResult = HtmlToMarkdownConverter.ConvertWithMetadata(
+            Document,
+            new MarkdownOptions
+            {
+                BaseUri = baseUri,
+                UseReadability = MarkdownUseReadability,
+                IncludeYamlFrontmatter = MarkdownIncludeFrontmatter
+            });
+        NotifyChanged();
+    }
+
+    public void SetDiscoveryMode(string mode)
+    {
+        DiscoveryMode = mode == "feed" ? "feed" : "sitemap";
+        if (DiscoveryMode == "feed" && !DiscoveryXmlInput.Contains("<rss", StringComparison.OrdinalIgnoreCase) && !DiscoveryXmlInput.Contains("<feed", StringComparison.OrdinalIgnoreCase))
+        {
+            DiscoveryXmlInput = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <rss version="2.0">
+                  <channel>
+                    <title>Glacier Engineering</title>
+                    <link>https://glaciersoftware.dev</link>
+                    <item>
+                      <title>Glacier.Scrape 2.0 Release</title>
+                      <link>https://glaciersoftware.dev/blog/scrape-v2</link>
+                      <pubDate>Tue, 15 Dec 2026 10:00:00 GMT</pubDate>
+                    </item>
+                  </channel>
+                </rss>
+                """;
+        }
+        else if (DiscoveryMode == "sitemap" && !DiscoveryXmlInput.Contains("<urlset", StringComparison.OrdinalIgnoreCase) && !DiscoveryXmlInput.Contains("<sitemapindex", StringComparison.OrdinalIgnoreCase))
+        {
+            DiscoveryXmlInput = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                  <url>
+                    <loc>https://sim.glaciersoftware.dev/</loc>
+                    <lastmod>2026-12-01</lastmod>
+                    <priority>1.0</priority>
+                  </url>
+                </urlset>
+                """;
+        }
+        ParseDiscoveryXml();
+    }
+
+    public void ParseDiscoveryXml()
+    {
+        DiscoveryError = null;
+        try
+        {
+            if (DiscoveryMode == "feed")
+            {
+                ParsedFeed = FeedParser.Parse(DiscoveryXmlInput);
+                ParsedSitemap = null;
+            }
+            else
+            {
+                ParsedSitemap = SitemapParser.Parse(DiscoveryXmlInput);
+                ParsedFeed = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            DiscoveryError = ex.Message;
+            ParsedSitemap = null;
+            ParsedFeed = null;
+        }
+        NotifyChanged();
+    }
+
     public string GenerateCSharpSnippet()
     {
         string sel = string.IsNullOrWhiteSpace(CssSelector) ? "div" : CssSelector.Replace("\"", "\\\"");
@@ -382,7 +495,9 @@ public sealed class ScrapeInspectorState
                 MaxConcurrency = Math.Clamp(CrawlConcurrency, 1, 8),
                 MinDelayPerHost = TimeSpan.FromMilliseconds(Math.Clamp(CrawlDelayMs, 0, 2000)),
                 RespectRobotsTxt = true,
-                SameHostOnly = true
+                SameHostOnly = true,
+                DiscoverSitemaps = CrawlDiscoverSitemaps,
+                UseBloomFilter = CrawlUseBloomFilter
             };
 
             HttpMessageHandler handler = _customCrawlHandler ?? new OfflineVirtualSiteHandler(RobotsTxtInput);
@@ -437,6 +552,16 @@ public sealed class ScrapeInspectorState
         ExtractedTables = StructuredExtractor.ExtractTables(Document);
         ExtractedLinks = StructuredExtractor.ExtractLinks(Document);
         Metadata = StructuredExtractor.ExtractMetadata(Document);
+
+        Uri.TryCreate(FetchUrl, UriKind.Absolute, out Uri? mdBaseUri);
+        MarkdownResult = HtmlToMarkdownConverter.ConvertWithMetadata(
+            Document,
+            new MarkdownOptions
+            {
+                BaseUri = mdBaseUri,
+                UseReadability = MarkdownUseReadability,
+                IncludeYamlFrontmatter = MarkdownIncludeFrontmatter
+            });
 
         EvaluateSelector();
         EvaluateSchemaPreview();
@@ -513,12 +638,20 @@ public sealed class ScrapeInspectorState
                 "/catalog" => SampleHtmlCatalog.Pages[0].Html,
                 "/news" => SampleHtmlCatalog.Pages[2].Html,
                 "/docs" => SampleHtmlCatalog.Pages[3].Html,
+                "/sitemap.xml" => """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+                      <url><loc>https://sim.glaciersoftware.dev/catalog</loc></url>
+                      <url><loc>https://sim.glaciersoftware.dev/docs</loc></url>
+                    </urlset>
+                    """,
                 _ => $"<html><head><title>Page {WebUtility.HtmlEncode(path)}</title></head><body><h1>{WebUtility.HtmlEncode(path)}</h1></body></html>"
             };
 
+            string mediaType = path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? "application/xml" : "text/html";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(html, Encoding.UTF8, "text/html")
+                Content = new StringContent(html, Encoding.UTF8, mediaType)
             });
         }
     }

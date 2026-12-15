@@ -223,6 +223,12 @@
                             data-testid="subtab-metadata">
                         Links &amp; Metadata (@State.ExtractedLinks.Count)
                     </button>
+                    <button type="button"
+                            class="gs-subtab @(State.ActiveRightTab == "markdown" ? "active" : "")"
+                            @onclick='() => State.SetRightTab("markdown")'
+                            data-testid="subtab-markdown">
+                        Markdown &amp; Readability
+                    </button>
                 </div>
 
                 <div class="gs-scroll-area">
@@ -349,7 +355,7 @@
                             <pre class="gs-code-block" data-testid="csharp-snippet-preview">@State.GenerateCSharpSnippet()</pre>
                         </div>
                     }
-                    else
+                    else if (State.ActiveRightTab == "metadata")
                     {
                         @if (State.Metadata is not null)
                         {
@@ -395,6 +401,50 @@
                                 }
                             </tbody>
                         </table>
+                    }
+                    else
+                    {
+                        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; align-items:center;">
+                            <button type="button"
+                                    class="gs-btn gs-btn-sm"
+                                    @onclick="CopyMarkdownAsync"
+                                    title="Copy RAG-ready Markdown to clipboard"
+                                    data-testid="export-markdown-btn">
+                                Copy Markdown
+                            </button>
+                            <label style="font-size:0.78rem; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px;">
+                                <input type="checkbox"
+                                       checked="@State.MarkdownUseReadability"
+                                       @onchange="OnToggleReadability"
+                                       aria-label="Enable readability boilerplate stripping"
+                                       data-testid="toggle-readability" />
+                                Readability Strip
+                            </label>
+                            <label style="font-size:0.78rem; color:var(--text-secondary); display:inline-flex; align-items:center; gap:4px;">
+                                <input type="checkbox"
+                                       checked="@State.MarkdownIncludeFrontmatter"
+                                       @onchange="OnToggleFrontmatter"
+                                       aria-label="Include YAML frontmatter"
+                                       data-testid="toggle-frontmatter" />
+                                YAML Frontmatter
+                            </label>
+                            @if (State.MarkdownResult?.Content is not null)
+                            {
+                                <span class="gs-telemetry-pill" data-testid="readability-score-pill">
+                                    Score: <strong>@State.MarkdownResult.Content.ReadabilityScore.ToString("F1")</strong>
+                                </span>
+                            }
+                            @if (State.MarkdownResult?.Sanitization.PolicyNoticeDetected == true)
+                            {
+                                <span class="gs-status-pill" data-testid="policy-notice-pill">Policy Notice Preserved</span>
+                            }
+                            @if (!string.IsNullOrEmpty(State.CopyNotification))
+                            {
+                                <span class="gs-status-pill" data-testid="export-status">@State.CopyNotification</span>
+                            }
+                        </div>
+
+                        <pre class="gs-code-block" style="white-space:pre-wrap; word-break:break-word;" data-testid="markdown-preview">@State.MarkdownPreview</pre>
                     }
                 </div>
             </section>
@@ -502,6 +552,56 @@
                     </div>
                 }
             </section>
+
+            <section class="gs-card" style="grid-column: 1 / -1;" data-testid="sitemap-feed-panel">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <h3 style="margin:0; color:var(--accent-text);">Sitemap.xml &amp; RSS/Atom Feed Parser</h3>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <select class="gs-select"
+                                value="@State.DiscoveryMode"
+                                @onchange="OnDiscoveryModeChanged"
+                                aria-label="XML Discovery Mode"
+                                data-testid="discovery-mode-select">
+                            <option value="sitemap">Sitemap XML</option>
+                            <option value="feed">RSS / Atom Feed</option>
+                        </select>
+                        <button type="button"
+                                class="gs-btn gs-btn-primary"
+                                @onclick="State.ParseDiscoveryXml"
+                                data-testid="discovery-parse-btn">
+                            Parse XML
+                        </button>
+                    </div>
+                </div>
+
+                <textarea class="gs-textarea"
+                          rows="6"
+                          @bind="State.DiscoveryXmlInput"
+                          title="Paste sitemap.xml or RSS/Atom XML"
+                          aria-label="Sitemap or Feed XML"
+                          data-testid="discovery-xml-input"></textarea>
+
+                @if (!string.IsNullOrEmpty(State.DiscoveryError))
+                {
+                    <div class="gs-error-banner" data-testid="discovery-error">@State.DiscoveryError</div>
+                }
+                else if (State.ParsedSitemap is not null)
+                {
+                    <div class="gs-code-block" data-testid="discovery-results">Kind: @State.ParsedSitemap.Kind | URLs: @State.ParsedSitemap.Urls.Count | Child Sitemaps: @State.ParsedSitemap.ChildSitemaps.Count
+@foreach (var u in State.ParsedSitemap.Urls)
+{
+@($"- {u.Loc} (lastmod={u.LastModified?.ToString("yyyy-MM-dd") ?? "n/a"})\n")
+}</div>
+                }
+                else if (State.ParsedFeed is not null)
+                {
+                    <div class="gs-code-block" data-testid="discovery-results">Kind: @State.ParsedFeed.Kind | Title: @State.ParsedFeed.Title | Items: @State.ParsedFeed.Items.Count
+@foreach (var item in State.ParsedFeed.Items)
+{
+@($"- {item.Title} -> {item.Link ?? ""}\n")
+}</div>
+                }
+            </section>
         </div>
     }
 
@@ -602,6 +702,29 @@
     {
         string code = State.GenerateCSharpSnippet();
         await CopyWithFeedbackAsync(code, "Copied C# snippet");
+    }
+
+    private async Task CopyMarkdownAsync()
+    {
+        string md = State.ExportMarkdown();
+        await CopyWithFeedbackAsync(md, "Copied Markdown");
+    }
+
+    private void OnToggleReadability(ChangeEventArgs e)
+    {
+        State.MarkdownUseReadability = e.Value is bool b ? b : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        State.RefreshMarkdownPreview();
+    }
+
+    private void OnToggleFrontmatter(ChangeEventArgs e)
+    {
+        State.MarkdownIncludeFrontmatter = e.Value is bool b ? b : string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        State.RefreshMarkdownPreview();
+    }
+
+    private void OnDiscoveryModeChanged(ChangeEventArgs e)
+    {
+        State.SetDiscoveryMode(e.Value?.ToString() ?? "sitemap");
     }
 
     private async Task CopyWithFeedbackAsync(string text, string label)

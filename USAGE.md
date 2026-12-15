@@ -91,24 +91,28 @@ Console.WriteLine(items.ToJson());
 
 ---
 
-## 4. Running the Polite Crawler
+## 4. Running the Polite Crawler (v2 Resumable Frontier & Conditional Caching)
 
-1. Configure `CrawlerOptions` with page limits, depth limits, and host delay.
-2. Create `PoliteCrawler` with optional `HttpMessageHandler` injection for offline tests.
-3. Call `CrawlAsync(seedUrl)` and inspect `CrawlReport.Pages` and `SkippedByRobots`.
+1. Configure `CrawlerOptions` with page limits, depth limits, `CheckpointPath`, `DiscoverSitemaps`, and `UseBloomFilter`.
+2. Create `PoliteCrawler` with optional `HttpMessageHandler` or `IPageRenderer` (`CdpPageRenderer`) injection.
+3. Call `CrawlAsync(seedUrl)` and inspect `CrawlReport.Pages`, `NotModifiedCount`, and `SkippedByRobots`.
 
 ```csharp
 using Glacier.Scrape.Crawl;
 
 var options = new CrawlerOptions
 {
-    UserAgent = "MyScraper/1.0",
+    UserAgent = "MyScraper/2.0",
     MaxPages = 25,
     MaxDepth = 2,
     MaxConcurrency = 4,
     MinDelayPerHost = TimeSpan.FromMilliseconds(250),
     RespectRobotsTxt = true,
-    SameHostOnly = true
+    SameHostOnly = true,
+    CheckpointPath = "crawl.glsf",
+    EnableConditionalRequests = true,
+    DiscoverSitemaps = true,
+    UseBloomFilter = true
 };
 
 using var crawler = new PoliteCrawler(options);
@@ -117,7 +121,52 @@ CrawlReport report = await crawler.CrawlAsync("https://example.com/");
 
 ---
 
-## 5. CLI Pipeline Automation (`glacier-scrape`)
+## 5. Readability Extraction & RAG-Ready Markdown
+
+```csharp
+using Glacier.Scrape.Dom;
+using Glacier.Scrape.Extract;
+
+var doc = CompactHtmlDocument.Parse(html);
+
+// Main-content scoring & boilerplate stripping (preserves AI/copyright policy notices by default)
+ExtractedContent article = ContentExtractor.ExtractMainContent(doc, baseUri: new Uri("https://example.com/post"));
+
+// RAG-ready Markdown with GFM tables, fenced code blocks, and YAML frontmatter
+MarkdownDocumentResult md = HtmlToMarkdownConverter.ConvertWithMetadata(doc, new MarkdownOptions
+{
+    BaseUri = new Uri("https://example.com/post"),
+    UseReadability = true,
+    IncludeYamlFrontmatter = true
+});
+Console.WriteLine(md.Markdown);
+```
+
+---
+
+## 6. Sitemaps, RSS/Atom Feeds & Managed CDP Rendering
+
+```csharp
+using Glacier.Scrape.Browser;
+using Glacier.Scrape.Crawl;
+
+SitemapDocument sitemap = SitemapParser.Parse(sitemapXml);
+FeedDocument feed = FeedParser.Parse(rssOrAtomXml);
+
+// Optional JS-rendered SPA fetch via Chrome DevTools Protocol
+await using var renderer = new CdpPageRenderer(new CdpConnectionOptions
+{
+    HttpEndpoint = new Uri("http://127.0.0.1:9222")
+});
+RenderedPageResult spa = await renderer.RenderAsync("https://app.example.com/", new PageRenderOptions
+{
+    WaitForSelector = "#hydrated-root"
+});
+```
+
+---
+
+## 7. CLI Pipeline Automation (`glacier-scrape`)
 
 ```bash
 # Query CSS selector to JSON
@@ -125,6 +174,13 @@ glacier-scrape select page.html "article.card h2" --json --limit 10
 
 # Convert first HTML table to JSON Lines
 glacier-scrape table report.html --format jsonl
+
+# Convert article HTML to clean RAG-ready Markdown with frontmatter
+glacier-scrape markdown sample:news --readability --frontmatter
+
+# Parse sitemap.xml or RSS/Atom feed
+glacier-scrape sitemap https://example.com/sitemap.xml --recursive --format json
+glacier-scrape feed https://example.com/feed.xml --format csv
 
 # Run an inline declarative schema pipeline
 glacier-scrape run --input sample:ecommerce --item "article.product-card" --field "title=.title" --field "price=.price" --format csv

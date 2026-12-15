@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Glacier.Scrape.Browser;
 using Glacier.Scrape.Crawl;
 using Glacier.Scrape.Dom;
 using Glacier.Scrape.Extract;
@@ -69,7 +70,7 @@ internal sealed class PipelineConfig
 /// </summary>
 public static class CliApplication
 {
-    public const string VersionString = "1.0.0";
+    public const string VersionString = "2.0.0";
 
     public static async Task<int> RunAsync(
         string[] args,
@@ -103,6 +104,10 @@ public static class CliApplication
                 "select" => await RunSelectAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "table" => await RunTableAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "links" => await RunLinksAsync(rest, stdout, stderr, httpHandler, cancellationToken),
+                "markdown" or "md" => await RunMarkdownAsync(rest, stdout, stderr, httpHandler, cancellationToken),
+                "sitemap" => await RunSitemapAsync(rest, stdout, stderr, httpHandler, cancellationToken),
+                "feed" => await RunFeedAsync(rest, stdout, stderr, httpHandler, cancellationToken),
+                "render" => await RunRenderAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "crawl" => await RunCrawlAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "robots" => await RunRobotsAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "bench" => RunBench(rest, stdout, stderr),
@@ -388,7 +393,7 @@ public static class CliApplication
     {
         if (args.Length < 1)
         {
-            stderr.WriteLine("Usage: glacier-scrape crawl <seed-url> [--max-pages n] [--max-depth n] [--concurrency n] [--delay-ms n] [--user-agent ua] [--same-host] [--no-robots] [--json]");
+            stderr.WriteLine("Usage: glacier-scrape crawl <seed-url> [--max-pages n] [--max-depth n] [--concurrency n] [--delay-ms n] [--user-agent ua] [--same-host] [--no-robots] [--checkpoint file] [--discover-sitemaps] [--no-conditional] [--bloom] [--json]");
             return 2;
         }
 
@@ -424,6 +429,18 @@ public static class CliApplication
                 case "--no-robots":
                     options.RespectRobotsTxt = false;
                     break;
+                case "--checkpoint" when i + 1 < args.Length:
+                    options.CheckpointPath = args[++i];
+                    break;
+                case "--discover-sitemaps":
+                    options.DiscoverSitemaps = true;
+                    break;
+                case "--no-conditional":
+                    options.EnableConditionalRequests = false;
+                    break;
+                case "--bloom":
+                    options.UseBloomFilter = true;
+                    break;
                 case "--json":
                     jsonMode = true;
                     break;
@@ -442,7 +459,10 @@ public static class CliApplication
                 writer.WriteString("seedUrl", report.SeedUrl);
                 writer.WriteNumber("successCount", report.SuccessCount);
                 writer.WriteNumber("failedCount", report.FailedCount);
+                writer.WriteNumber("notModifiedCount", report.NotModifiedCount);
                 writer.WriteNumber("skippedByRobots", report.SkippedByRobots.Count);
+                writer.WriteNumber("frontierPending", report.FrontierPendingCount);
+                writer.WriteNumber("frontierVisited", report.FrontierVisitedCount);
                 writer.WriteNumber("elapsedMs", Math.Round(report.TotalElapsed.TotalMilliseconds, 2));
                 writer.WriteStartArray("pages");
                 foreach (var p in report.Pages)
@@ -453,6 +473,7 @@ public static class CliApplication
                     writer.WriteNumber("depth", p.Depth);
                     writer.WriteString("title", p.Title ?? string.Empty);
                     writer.WriteNumber("elements", p.ElementCount);
+                    writer.WriteBoolean("notModified", p.IsNotModified);
                     writer.WriteNumber("elapsedMs", Math.Round(p.ElapsedMs, 2));
                     writer.WriteEndObject();
                 }
@@ -463,11 +484,425 @@ public static class CliApplication
         }
         else
         {
-            stdout.WriteLine($"Crawled {report.Pages.Count} page(s) in {report.TotalElapsed.TotalMilliseconds:F1} ms (skipped by robots: {report.SkippedByRobots.Count})");
+            stdout.WriteLine($"Crawled {report.Pages.Count} page(s) in {report.TotalElapsed.TotalMilliseconds:F1} ms (304 cached: {report.NotModifiedCount}, skipped by robots: {report.SkippedByRobots.Count})");
             foreach (var p in report.Pages)
             {
                 stdout.WriteLine($"[{p.StatusCode}] depth={p.Depth} {p.Url} ({p.Title ?? "no title"})");
             }
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> RunMarkdownAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        HttpMessageHandler? handler,
+        CancellationToken ct)
+    {
+        if (args.Length < 1)
+        {
+            stderr.WriteLine("Usage: glacier-scrape markdown <input> [--base url] [--readability] [--frontmatter] [--no-links] [--no-images] [--no-tables] [--out file]");
+            return 2;
+        }
+
+        string input = args[0];
+        var options = new MarkdownOptions();
+        string? outPath = null;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--base" when i + 1 < args.Length && Uri.TryCreate(args[++i], UriKind.Absolute, out Uri? u):
+                    options.BaseUri = u;
+                    break;
+                case "--readability":
+                    options.UseReadability = true;
+                    break;
+                case "--frontmatter":
+                    options.IncludeYamlFrontmatter = true;
+                    break;
+                case "--no-links":
+                    options.IncludeLinks = false;
+                    break;
+                case "--no-images":
+                    options.IncludeImages = false;
+                    break;
+                case "--no-tables":
+                    options.PreserveTablesAsGfm = false;
+                    break;
+                case "--out" when i + 1 < args.Length:
+                    outPath = args[++i];
+                    break;
+            }
+        }
+
+        (string html, Uri? loadedUri) = await LoadInputAsync(input, handler, ct);
+        options.BaseUri ??= loadedUri;
+
+        CompactHtmlDocument doc = CompactHtmlDocument.Parse(html);
+        MarkdownDocumentResult result = HtmlToMarkdownConverter.ConvertWithMetadata(doc, options);
+
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            await File.WriteAllTextAsync(outPath, result.Markdown, ct);
+            stdout.WriteLine($"Wrote {result.Markdown.Length} chars to {outPath}");
+        }
+        else
+        {
+            stdout.WriteLine(result.Markdown);
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> RunSitemapAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        HttpMessageHandler? handler,
+        CancellationToken ct)
+    {
+        if (args.Length < 1)
+        {
+            stderr.WriteLine("Usage: glacier-scrape sitemap <url-or-file> [--recursive] [--max-entries n] [--format text|json|csv]");
+            return 2;
+        }
+
+        string input = args[0];
+        bool recursive = false;
+        int maxEntries = 10_000;
+        string format = "text";
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--recursive":
+                    recursive = true;
+                    break;
+                case "--max-entries" when i + 1 < args.Length && int.TryParse(args[++i], out int m):
+                    maxEntries = Math.Max(1, m);
+                    break;
+                case "--format" when i + 1 < args.Length:
+                    format = args[++i].ToLowerInvariant();
+                    break;
+            }
+        }
+
+        IReadOnlyList<SitemapEntry> urls;
+        IReadOnlyList<SitemapIndexEntry> childSitemaps = Array.Empty<SitemapIndexEntry>();
+        SitemapKind kind = SitemapKind.UrlSet;
+
+        if (File.Exists(input))
+        {
+            await using FileStream fs = File.OpenRead(input);
+            bool isGz = input.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+            SitemapDocument doc = SitemapParser.Parse(fs, isGz);
+            kind = doc.Kind;
+            urls = doc.Urls.Take(maxEntries).ToList();
+            childSitemaps = doc.ChildSitemaps;
+        }
+        else if (Uri.TryCreate(input, UriKind.Absolute, out Uri? uri) &&
+                 (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            using var http = handler is not null ? new HttpClient(handler, disposeHandler: false) : new HttpClient();
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"GlacierScrape/{VersionString}");
+            if (recursive)
+            {
+                urls = await SitemapParser.FetchAndExpandAsync(uri, http, maxDepth: 2, maxEntries: maxEntries, ct);
+            }
+            else
+            {
+                await using Stream stream = await http.GetStreamAsync(uri, ct);
+                bool isGz = uri.AbsolutePath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+                SitemapDocument doc = SitemapParser.Parse(stream, isGz);
+                kind = doc.Kind;
+                urls = doc.Urls.Take(maxEntries).ToList();
+                childSitemaps = doc.ChildSitemaps;
+            }
+        }
+        else
+        {
+            stderr.WriteLine($"Cannot read sitemap source '{input}'.");
+            return 1;
+        }
+
+        if (format == "json")
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("kind", kind.ToString());
+                writer.WriteStartArray("urls");
+                foreach (SitemapEntry u in urls)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("loc", u.Loc);
+                    if (u.LastModified.HasValue)
+                        writer.WriteString("lastmod", u.LastModified.Value.ToString("O"));
+                    if (u.ChangeFrequency is not null)
+                        writer.WriteString("changefreq", u.ChangeFrequency);
+                    if (u.Priority.HasValue)
+                        writer.WriteNumber("priority", u.Priority.Value);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteStartArray("childSitemaps");
+                foreach (SitemapIndexEntry c in childSitemaps)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("loc", c.Loc);
+                    if (c.LastModified.HasValue)
+                        writer.WriteString("lastmod", c.LastModified.Value.ToString("O"));
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            stdout.WriteLine(Encoding.UTF8.GetString(buffer.WrittenSpan));
+        }
+        else if (format == "csv")
+        {
+            var sb = new StringBuilder();
+            ExtractedTable.WriteCsvRow(sb, ["loc", "lastmod", "changefreq", "priority"]);
+            foreach (SitemapEntry u in urls)
+            {
+                ExtractedTable.WriteCsvRow(sb, [
+                    u.Loc,
+                    u.LastModified?.ToString("O") ?? string.Empty,
+                    u.ChangeFrequency ?? string.Empty,
+                    u.Priority?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty
+                ]);
+            }
+            stdout.Write(sb.ToString());
+        }
+        else
+        {
+            foreach (SitemapEntry u in urls)
+                stdout.WriteLine(u.Loc);
+            foreach (SitemapIndexEntry c in childSitemaps)
+                stdout.WriteLine($"[sitemap] {c.Loc}");
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> RunFeedAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        HttpMessageHandler? handler,
+        CancellationToken ct)
+    {
+        if (args.Length < 1)
+        {
+            stderr.WriteLine("Usage: glacier-scrape feed <url-or-file|sample:id> [--discover] [--base url] [--format text|json|csv]");
+            return 2;
+        }
+
+        string input = args[0];
+        bool discover = false;
+        Uri? baseUri = null;
+        string format = "text";
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--discover":
+                    discover = true;
+                    break;
+                case "--base" when i + 1 < args.Length && Uri.TryCreate(args[++i], UriKind.Absolute, out Uri? u):
+                    baseUri = u;
+                    break;
+                case "--format" when i + 1 < args.Length:
+                    format = args[++i].ToLowerInvariant();
+                    break;
+            }
+        }
+
+        if (discover)
+        {
+            (string html, Uri? loadedUri) = await LoadInputAsync(input, handler, ct);
+            baseUri ??= loadedUri;
+            CompactHtmlDocument doc = CompactHtmlDocument.Parse(html);
+            IReadOnlyList<FeedLink> links = FeedParser.DiscoverFeedLinks(doc, baseUri);
+
+            if (format == "json")
+            {
+                var buffer = new ArrayBufferWriter<byte>();
+                using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+                {
+                    writer.WriteStartArray();
+                    foreach (FeedLink l in links)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("url", l.Url);
+                        if (l.Title is not null) writer.WriteString("title", l.Title);
+                        if (l.MimeType is not null) writer.WriteString("type", l.MimeType);
+                        writer.WriteEndObject();
+                    }
+                    writer.WriteEndArray();
+                }
+                stdout.WriteLine(Encoding.UTF8.GetString(buffer.WrittenSpan));
+            }
+            else if (format == "csv")
+            {
+                var sb = new StringBuilder();
+                ExtractedTable.WriteCsvRow(sb, ["url", "title", "type"]);
+                foreach (FeedLink l in links)
+                    ExtractedTable.WriteCsvRow(sb, [l.Url, l.Title ?? string.Empty, l.MimeType ?? string.Empty]);
+                stdout.Write(sb.ToString());
+            }
+            else
+            {
+                foreach (FeedLink l in links)
+                    stdout.WriteLine($"{l.Url}\t{l.MimeType}\t{l.Title}");
+            }
+            return 0;
+        }
+
+        string xml;
+        if (File.Exists(input))
+        {
+            xml = await File.ReadAllTextAsync(input, ct);
+        }
+        else if (Uri.TryCreate(input, UriKind.Absolute, out Uri? uri) &&
+                 (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            using var http = handler is not null ? new HttpClient(handler, disposeHandler: false) : new HttpClient();
+            http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"GlacierScrape/{VersionString}");
+            xml = await http.GetStringAsync(uri, ct);
+        }
+        else
+        {
+            stderr.WriteLine($"Cannot read feed source '{input}'.");
+            return 1;
+        }
+
+        FeedDocument feed = FeedParser.Parse(xml);
+        if (format == "json")
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("kind", feed.Kind.ToString());
+                writer.WriteString("title", feed.Title);
+                if (feed.Link is not null) writer.WriteString("link", feed.Link);
+                writer.WriteStartArray("items");
+                foreach (FeedItem item in feed.Items)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("title", item.Title);
+                    if (item.Link is not null) writer.WriteString("link", item.Link);
+                    if (item.Published.HasValue) writer.WriteString("published", item.Published.Value.ToString("O"));
+                    if (item.Author is not null) writer.WriteString("author", item.Author);
+                    writer.WriteEndObject();
+                }
+                writer.WriteEndArray();
+                writer.WriteEndObject();
+            }
+            stdout.WriteLine(Encoding.UTF8.GetString(buffer.WrittenSpan));
+        }
+        else if (format == "csv")
+        {
+            var sb = new StringBuilder();
+            ExtractedTable.WriteCsvRow(sb, ["title", "link", "published", "author"]);
+            foreach (FeedItem item in feed.Items)
+            {
+                ExtractedTable.WriteCsvRow(sb, [
+                    item.Title,
+                    item.Link ?? string.Empty,
+                    item.Published?.ToString("O") ?? string.Empty,
+                    item.Author ?? string.Empty
+                ]);
+            }
+            stdout.Write(sb.ToString());
+        }
+        else
+        {
+            stdout.WriteLine($"{feed.Kind}: {feed.Title} ({feed.Items.Count} items)");
+            foreach (FeedItem item in feed.Items)
+                stdout.WriteLine($"- {item.Title} ({item.Link ?? ""})");
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> RunRenderAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        HttpMessageHandler? handler,
+        CancellationToken ct)
+    {
+        if (args.Length < 1)
+        {
+            stderr.WriteLine("Usage: glacier-scrape render <url> [--cdp <ws-or-http-endpoint>] [--browser path] [--wait-selector css] [--settle-ms n] [--markdown] [--out file]");
+            return 2;
+        }
+
+        string url = args[0];
+        var connOpts = new CdpConnectionOptions();
+        var renderOpts = new PageRenderOptions();
+        bool markdownMode = false;
+        string? outPath = null;
+
+        for (int i = 1; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--cdp" when i + 1 < args.Length && Uri.TryCreate(args[++i], UriKind.Absolute, out Uri? cdpUri):
+                    if (cdpUri.Scheme.Equals("ws", StringComparison.OrdinalIgnoreCase) ||
+                        cdpUri.Scheme.Equals("wss", StringComparison.OrdinalIgnoreCase))
+                    {
+                        connOpts.WebSocketEndpoint = cdpUri;
+                    }
+                    else
+                    {
+                        connOpts.HttpEndpoint = cdpUri;
+                    }
+                    break;
+                case "--browser" when i + 1 < args.Length:
+                    connOpts.BrowserExecutablePath = args[++i];
+                    break;
+                case "--wait-selector" when i + 1 < args.Length:
+                    renderOpts.WaitForSelector = args[++i];
+                    break;
+                case "--settle-ms" when i + 1 < args.Length && int.TryParse(args[++i], out int ms):
+                    renderOpts.SettleDelay = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+                    break;
+                case "--markdown":
+                    markdownMode = true;
+                    break;
+                case "--out" when i + 1 < args.Length:
+                    outPath = args[++i];
+                    break;
+            }
+        }
+
+        await using var renderer = new CdpPageRenderer(connOpts, handler);
+        RenderedPageResult result = await renderer.RenderAsync(url, renderOpts, ct);
+
+        string output = markdownMode
+            ? HtmlToMarkdownConverter.Convert(
+                result.ParseDocument(),
+                new MarkdownOptions { BaseUri = new Uri(result.FinalUrl), UseReadability = true })
+            : result.Html;
+
+        if (!string.IsNullOrWhiteSpace(outPath))
+        {
+            await File.WriteAllTextAsync(outPath, output, ct);
+            stdout.WriteLine($"Wrote {output.Length} chars to {outPath}");
+        }
+        else
+        {
+            stdout.WriteLine(output);
         }
 
         return 0;
@@ -798,13 +1233,17 @@ public static class CliApplication
             glacier-scrape {VersionString} — Zero-Allocation .NET 10 HTML5/CSS Scraper
 
             COMMANDS:
-              select <input> <selector> [--attr name] [--html] [--json] [--jsonl] [--limit n]
-              table  <input> [--selector table] [--index n] [--format csv|json|jsonl|table]
-              links  <input> [--base url] [--external-only] [--format text|json|csv]
-              crawl  <seed-url> [--max-pages n] [--max-depth n] [--concurrency n] [--delay-ms n] [--user-agent ua] [--same-host] [--no-robots] [--json]
-              robots <url-or-file> [--user-agent ua] [--test-path /path]
-              bench  [--iterations n] [--size-kb n]
-              run    [--config pipeline.json | --input <input> --item <sel> --field name=sel[@attr] --format json|jsonl|csv --out file]
+              select   <input> <selector> [--attr name] [--html] [--json] [--jsonl] [--limit n]
+              table    <input> [--selector table] [--index n] [--format csv|json|jsonl|table]
+              links    <input> [--base url] [--external-only] [--format text|json|csv]
+              markdown <input> [--base url] [--readability] [--frontmatter] [--no-links] [--no-images] [--no-tables] [--out file]
+              sitemap  <url-or-file> [--recursive] [--max-entries n] [--format text|json|csv]
+              feed     <url-or-file|sample:id> [--discover] [--base url] [--format text|json|csv]
+              render   <url> [--cdp ws-or-http-endpoint] [--browser path] [--wait-selector css] [--settle-ms n] [--markdown] [--out file]
+              crawl    <seed-url> [--max-pages n] [--max-depth n] [--concurrency n] [--delay-ms n] [--user-agent ua] [--same-host] [--no-robots] [--checkpoint file] [--discover-sitemaps] [--no-conditional] [--bloom] [--json]
+              robots   <url-or-file> [--user-agent ua] [--test-path /path]
+              bench    [--iterations n] [--size-kb n]
+              run      [--config pipeline.json | --input <input> --item <sel> --field name=sel[@attr] --format json|jsonl|csv --out file]
 
             INPUTS:
               <input> can be a local HTML file path, http(s):// URL, or sample:ecommerce|financial|news|docs

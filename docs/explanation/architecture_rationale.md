@@ -23,3 +23,11 @@ This layout removes per-node object headers, improves CPU cache locality during 
 ## Why `CssSelectorEngine` Matches Right-to-Left
 
 Evaluating `div.card > ul li.active` from left to right requires branching into every `div.card` subtree and tracking partial match sets. Matching from right to left inspects only nodes whose tag and classes already match `li.active`, then walks upward through parent or prior-sibling indices. Because nodes in `CompactHtmlDocument` sit in pre-order, one linear scan produces deduplicated matches in exact document order.
+
+---
+
+## Why Readability, Sitemaps, Checkpoints & CDP Stay Zero-Dependency (`v2.0.0`)
+
+- **Readability & Markdown over SoA Node IDs:** `ContentExtractor` and `HtmlToMarkdownConverter` score and traverse integer node indices directly without mutating or cloning the DOM.
+- **XXE-Safe Streaming XML:** `SitemapParser` and `FeedParser` configure `XmlReader` with `DtdProcessing.Prohibit` and stream large sitemaps without allocating full XML DOM trees.
+- **Binary Frontier Checkpoints & Managed CDP:** `PersistentCrawlFrontier` writes compact `GLSF` binary checkpoints with atomic temp-file replacement, and `CdpPageRenderer` communicates over `ClientWebSocket` with source-generated `System.Text.Json` contexts so Native AOT binaries remain self-contained and reflection-free.

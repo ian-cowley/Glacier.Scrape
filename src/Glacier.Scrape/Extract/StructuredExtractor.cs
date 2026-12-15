@@ -283,7 +283,7 @@ public static class StructuredExtractor
         return tables;
     }
 
-    private static ExtractedTable ExtractSingleTable(CompactHtmlDocument doc, int tableNodeId)
+    internal static ExtractedTable ExtractSingleTable(CompactHtmlDocument doc, int tableNodeId)
     {
         var rawRows = new List<(bool IsHeaderRow, List<(string Text, int ColSpan, int RowSpan)> Cells)>();
         CollectTableRows(doc, tableNodeId, inThead: false, rawRows);
@@ -650,7 +650,22 @@ public static class StructuredExtractor
         return field.NormalizeWhitespace ? val.Trim() : val;
     }
 
-    private static string ResolveUrl(string rawUrl, Uri? baseUri)
+    /// <summary>
+    /// Scores DOM blocks and extracts the primary readable content with boilerplate stripping and sanitization.
+    /// </summary>
+    public static ExtractedContent ExtractMainContent(
+        CompactHtmlDocument doc,
+        ReadabilityOptions? options = null,
+        Uri? baseUri = null) =>
+        ContentExtractor.ExtractMainContent(doc, options, baseUri);
+
+    /// <summary>
+    /// Converts <paramref name="doc"/> into clean RAG-ready Markdown.
+    /// </summary>
+    public static string ToMarkdown(CompactHtmlDocument doc, MarkdownOptions? options = null) =>
+        HtmlToMarkdownConverter.Convert(doc, options);
+
+    internal static string ResolveUrl(string rawUrl, Uri? baseUri)
     {
         if (baseUri is null || string.IsNullOrWhiteSpace(rawUrl))
             return rawUrl;
