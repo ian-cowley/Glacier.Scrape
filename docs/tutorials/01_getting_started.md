@@ -66,7 +66,30 @@ Console.WriteLine(tables[0].ToCsv());
 
 ---
 
+## Step 4: Extract Main Content as RAG-Ready Markdown (`v2.0.0`)
+
+1. Parse an article page with `CompactHtmlDocument.Parse`.
+2. Call `HtmlToMarkdownConverter.Convert` with `UseReadability = true` and `IncludeYamlFrontmatter = true`.
+
+```csharp
+using Glacier.Scrape.Dom;
+using Glacier.Scrape.Extract;
+using Glacier.Scrape.Samples;
+
+CompactHtmlDocument newsDoc = CompactHtmlDocument.Parse(SampleHtmlCatalog.Pages[2].Html);
+string markdown = HtmlToMarkdownConverter.Convert(newsDoc, new MarkdownOptions
+{
+    UseReadability = true,
+    IncludeYamlFrontmatter = true
+});
+
+Console.WriteLine(markdown);
+```
+
+---
+
 ## Next Steps
 
 - Run `glacier-scrape select sample:ecommerce ".product-card .price" --json` to query from the terminal.
-- Launch `Glacier.Scrape.App` to inspect DOM nodes and test selectors interactively.
+- Run `glacier-scrape markdown sample:news --readability --frontmatter` to emit clean RAG Markdown.
+- Launch `Glacier.Scrape.App` to inspect DOM nodes, test selectors, and preview Markdown interactively.

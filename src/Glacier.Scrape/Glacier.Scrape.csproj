@@ -8,9 +8,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
     <NoWarn>$(NoWarn);CS1591;CS8981</NoWarn>
     <PackageId>Glacier.Scrape</PackageId>
-    <Version>1.1.0</Version>
+    <Version>2.0.0</Version>
     <Authors>Ian Cowley</Authors>
     <Company>Glacier Software</Company>
     <Description>Pure C# .NET 10 zero-allocation HTML5/CSS selector engine, structured extractor, and polite crawler.</Description>

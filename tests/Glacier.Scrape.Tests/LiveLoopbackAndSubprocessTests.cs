@@ -228,7 +228,7 @@ public sealed class LiveLoopbackAndSubprocessTests : IDisposable
 
         var ver = await RunCliProcessAsync(exe, "--version");
         Assert.Equal(0, ver.ExitCode);
-        Assert.Contains("1.0.0", ver.Stdout);
+        Assert.Contains("2.0.0", ver.Stdout);
 
         // select against loopback /catalog
         var sel = await RunCliProcessAsync(exe, $"select \"{_baseUrl}catalog\" \"#items tbody td\" --json");

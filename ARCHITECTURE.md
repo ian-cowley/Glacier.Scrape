@@ -6,7 +6,7 @@
 
 ## 1. Introduction and Goals
 
-`Glacier.Scrape` delivers a zero-dependency .NET 10 HTML5 parsing, CSS querying, structured extraction, and polite crawling stack. The engine eliminates BeautifulSoup/Scrapy runtime overhead and Selenium startup cost for static and server-rendered web workflows.
+`Glacier.Scrape` (`v2.0.0`) delivers a zero-dependency .NET 10 HTML5 parsing, CSS querying, readability/Markdown extraction, sitemap/feed discovery, resumable polite crawling, and managed Chrome DevTools Protocol rendering stack. The engine eliminates BeautifulSoup/Scrapy runtime overhead for static HTML while providing an optional `ClientWebSocket` CDP path for JavaScript-rendered SPAs.
 
 ### Quality Goals
 
@@ -30,8 +30,8 @@
 ## 2. Architecture Constraints
 
 - **Runtime & Language:** C# on `.NET 10.0`, `Nullable=enable`, `AllowUnsafeBlocks=true`, `TreatWarningsAsErrors=true`.
-- **Zero External Dependencies (Core & CLI):** `Glacier.Scrape` and `Glacier.Scrape.Cli` reference only the .NET 10 BCL.
-- **Native AOT Compatibility:** Core and CLI libraries declare `IsAotCompatible=true` and use source-generated `System.Text.Json`.
+- **Zero External Dependencies (Core & CLI):** `Glacier.Scrape` and `Glacier.Scrape.Cli` reference only the .NET 10 BCL (`ClientWebSocket`, `XmlReader`, `GZipStream`, source-generated `System.Text.Json`).
+- **Native AOT Compatibility:** Core and CLI libraries declare `IsAotCompatible=true`, `EnableTrimAnalyzer=true`, and `EnableAotAnalyzer=true` with zero `System.Reflection` in `src/`.
 - **UI Brand & Security Constraints:** `Glacier.Scrape.App` enforces Matte Obsidian (`#0f1014`) and Glacial Cyan (`#06b6d4`) tokens, light/dark themes, and zero JS `eval`.
 - **Platform Targets:** Windows 11 x64, Linux Ubuntu 24.04 x64, and macOS Apple Silicon ARM64.
 
@@ -130,8 +130,10 @@ flowchart LR
     Tok["HtmlSpanTokenizer\n(SIMD SearchValues)"] --> Dom["CompactHtmlDocument\n(SoA Arena DOM)"]
     Ent["HtmlEntityDecoder\n(Zero-Alloc Span Decode)"] --> Dom
     Dom --> Css["CssSelectorEngine\n(Compiled Right-to-Left Matcher)"]
-    Css --> Ext["StructuredExtractor\n(Tables, Links, OG, JSON-LD, Schema)"]
-    Rob["RobotsTxtParser\n(RFC 9309 Evaluator)"] --> Crawl["PoliteCrawler\n(Channel + Host Token Bucket)"]
+    Dom --> Css["CssSelectorEngine\n(Compiled Right-to-Left Matcher)"]
+    Css --> Ext["StructuredExtractor & ContentExtractor\n(Tables, Readability, Markdown, Schemas)"]
+    Rob["RobotsTxtParser & Sitemap/Feed"] --> Crawl["PoliteCrawler\n(ICrawlFrontier + Conditional HTTP)"]
+    Cdp["CdpPageRenderer\n(Managed ClientWebSocket)"] --> Crawl
     Ext --> Crawl
     Dom --> Crawl
 ```
@@ -231,6 +233,7 @@ sequenceDiagram
 - **ADR-001: Flat SoA Arena over Object-per-Node DOM.** Storing `int[]` arrays and `CompactAttributeSlice[]` eliminates per-node object headers and per-element `Dictionary<string, string>` allocations.
 - **ADR-002: Dual Byte and Char `ref struct` Tokenizers.** Providing both `HtmlSpanTokenizer` (`ReadOnlySpan<byte>`) and `HtmlCharSpanTokenizer` (`ReadOnlySpan<char>`) avoids transcoding overhead on UTF-8 network buffers.
 - **ADR-003: Right-to-Left Compiled Selectors.** Evaluating complex selectors from target node toward parent and siblings avoids building intermediate hash sets during tree scans.
+- **ADR-004: Zero-Dependency Binary Checkpoints & Managed CDP.** `PersistentCrawlFrontier` uses an explicit `GLSF` binary format (`BinaryWriter`/`BinaryReader`), and `CdpPageRenderer` uses `ClientWebSocket` + `[JsonSerializable]` source generation so Native AOT and single-file trimming remain warning-free.
 
 ---
 
@@ -248,7 +251,7 @@ sequenceDiagram
 ## 11. Risks and Technical Debt
 
 - **Pseudo-Elements (`::before`, `::after`):** The CSS engine rejects styling pseudo-elements because static HTML DOM contains no layout box tree.
-- **JavaScript-Rendered SPAs:** `Glacier.Scrape` parses raw HTTP HTML and JSON-LD payloads without embedding a headless browser engine.
+- **JavaScript-Rendered SPAs:** Static HTTP parsing skips client-side JavaScript execution unless `CdpPageRenderer` (connecting to an external DevTools endpoint or local Chromium executable) is explicitly configured.
 
 ---
 

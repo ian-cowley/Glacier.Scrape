@@ -30,17 +30,35 @@ if (!verdict.Allowed)
 ```csharp
 var options = new CrawlerOptions
 {
-    UserAgent = "GlacierScrape/1.0",
+    UserAgent = "GlacierScrape/2.0",
     MaxPages = 20,
     MaxDepth = 2,
     MaxConcurrency = 2,
     MinDelayPerHost = TimeSpan.FromMilliseconds(200),
     RespectRobotsTxt = true,
-    SameHostOnly = true
+    SameHostOnly = true,
+    CheckpointPath = "crawl_state.glsf",
+    EnableConditionalRequests = true,
+    DiscoverSitemaps = true,
+    UseBloomFilter = true
 };
 
 using var crawler = new PoliteCrawler(options, mockHandler);
 CrawlReport report = await crawler.CrawlAsync("https://example.com/");
+Console.WriteLine($"Visited: {report.FrontierVisitedCount}, 304 cached: {report.NotModifiedCount}");
+```
+
+---
+
+## Parse Sitemaps and RSS/Atom Feeds (`v2.0.0`)
+
+1. Use `SitemapParser.Parse` (or `FetchAndExpandAsync` for `<sitemapindex>` trees and `.xml.gz` files).
+2. Use `FeedParser.Parse` for RSS/Atom feeds and `FeedParser.DiscoverFeedLinks(doc, baseUri)` for HTML feed discovery.
+
+```csharp
+SitemapDocument sitemap = SitemapParser.Parse(sitemapXml);
+FeedDocument feed = FeedParser.Parse(rssOrAtomXml);
+IReadOnlyList<FeedLink> discovered = FeedParser.DiscoverFeedLinks(doc, new Uri("https://example.com/"));
 ```
 
 > [!CAUTION]

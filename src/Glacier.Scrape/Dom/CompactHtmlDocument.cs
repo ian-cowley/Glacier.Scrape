@@ -89,6 +89,7 @@ public readonly struct CompactHtmlNode
 
     public CompactHtmlNode? QuerySelector(string selector) => _doc.QuerySelector(_id, selector);
     public IReadOnlyList<CompactHtmlNode> QuerySelectorAll(string selector) => _doc.QuerySelectorAll(_id, selector);
+    public string ToMarkdown(Extract.MarkdownOptions? options = null) => Extract.HtmlToMarkdownConverter.ConvertNode(_doc, _id, options);
 }
 
 /// <summary>

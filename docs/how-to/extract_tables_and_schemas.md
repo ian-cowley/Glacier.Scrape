@@ -41,3 +41,22 @@ string json = result.ToJson();
 
 > [!NOTE]
 > When `ItemSelector` is `null` or empty, `ExtractSchema` evaluates all fields against the document root and emits one record.
+
+---
+
+## Extract Main Content & Convert to RAG-Ready Markdown (`v2.0.0`)
+
+1. Call `ContentExtractor.ExtractMainContent(doc)` (or `StructuredExtractor.ExtractMainContent(doc)`) to score DOM blocks and strip navigation, sidebars, footers, and hidden elements while running `TextSanitizer`.
+2. Call `HtmlToMarkdownConverter.ConvertWithMetadata(doc, options)` to produce clean Markdown with headings, fenced code blocks, GFM tables, resolved links, and optional YAML frontmatter.
+
+```csharp
+MarkdownDocumentResult md = HtmlToMarkdownConverter.ConvertWithMetadata(doc, new MarkdownOptions
+{
+    BaseUri = new Uri("https://example.com/article"),
+    UseReadability = true,
+    IncludeYamlFrontmatter = true
+});
+
+Console.WriteLine($"Score: {md.Content?.ReadabilityScore}");
+Console.WriteLine(md.Markdown);
+```

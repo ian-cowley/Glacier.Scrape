@@ -10,7 +10,7 @@
 [![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 [![Glacier Ecosystem](https://img.shields.io/badge/Glacier-Ecosystem-0891b2.svg)](https://github.com/ian-cowley/Glacier.Ecosystem)
 
-`Glacier.Scrape` gives .NET 10+ applications a pure C# HTML5 parser, CSS selector engine, structured table/schema extractor, and polite `robots.txt` crawler—replacing BeautifulSoup, Scrapy, and heavy browser startup overhead for server-rendered HTML workflows.
+`Glacier.Scrape` (`v2.0.0`) gives .NET 10+ applications a pure C# HTML5 parser, CSS selector engine, readability/Markdown extractor, sitemap/feed discovery parser, resumable polite crawler, and optional managed Chrome DevTools Protocol renderer—replacing BeautifulSoup, Scrapy, and heavy browser startup overhead for static and RAG extraction workflows while keeping zero external dependencies in core.
 
 `HtmlSpanTokenizer` and `HtmlCharSpanTokenizer` scan UTF-8 and UTF-16 spans using SIMD `SearchValues<T>` with `0 B` steady-state heap allocations, while `CompactHtmlDocument` packs nodes and attributes into flat Structure-of-Arrays (SoA) buffers without per-element dictionary allocations. You also get the `glacier-scrape` Native AOT CLI and the Photino.Blazor desktop workbench (`Glacier Scrape Inspector`).
 
@@ -58,8 +58,10 @@ dotnet run --project src/Glacier.Scrape.App
 | **Flat SoA Arena DOM** | `CompactHtmlDocument` node tree and `CompactAttributeSlice` storage | Parallel `int[]` arrays and shared `char[]` arena |
 | **CSS Selector Engine** | Tag, `*`, `#id`, `.class`, attribute ops, combinators, `:nth-child`, `:not(...)` | Compiled right-to-left matcher (`CssSelectorEngine`) |
 | **Structured Extraction** | Tables (`colspan`/`rowspan`) to CSV/JSON/JSONL, links, OpenGraph, JSON-LD, `ScrapeSchema` | `StructuredExtractor` with zero-reflection `Utf8JsonWriter` |
+| **Readability & RAG Markdown** | Main-content scoring, boilerplate stripping, GFM tables, fenced code blocks, YAML frontmatter | `ContentExtractor` + `HtmlToMarkdownConverter` |
 | **Text Sanitization & Policy Audit** | Zero-width/bidi Unicode removal and AI/copyright notice detection | `TextSanitizer` with `SearchValues<char>`, `SanitizationFinding` audit trail, and `PreservePolicyNotices = true` default |
-| **Polite Crawler & UI** | RFC 9309 `robots.txt`, per-host rate limits, backoff retries, `glacier-scrape`, Inspector UI | Bounded `Channel` + per-host `SemaphoreSlim` |
+| **Discovery & Resumable Crawler** | RFC 9309 `robots.txt`, `sitemap.xml` / RSS / Atom parsers, `ETag`/304 cache, `GLSF` checkpoints, `UrlBloomFilter` | `ICrawlFrontier` + `PersistentCrawlFrontier` + `PoliteCrawler` |
+| **Managed CDP SPA Renderer** | Optional JS-rendered SPA fetch via Chrome DevTools Protocol (`ClientWebSocket`) | `CdpPageRenderer` with source-generated JSON (`IPageRenderer`) |
 
 ## Benchmarks
 
@@ -67,16 +69,22 @@ Measured on Windows 11 (`.NET 10.0.16`, AMD Ryzen AI 9 HX 370, AVX-512) via `Ben
 
 | Operation / Benchmark | Mean Latency | Throughput / Scope | Steady-State Alloc |
 | :--- | ---: | :--- | ---: |
-| `TokenizeUtf8_ZeroAlloc` (BDN, 16x fixture) | `43.862 us` | — | **`0 B`** |
-| `ParseCompactDom` (BDN) | `80.766 us` | Single SoA arena per doc | `343,888 B` |
-| `QueryCompiledCssSelector` (BDN) | `9.327 us` | Compiled selector scan | `864 B` |
-| `ExtractTableToCsv` (BDN) | `3.174 us` | Financial table export | `13,704 B` |
-| `HtmlSpanTokenizer` (`glacier-scrape bench`, 32.1 KB) | `77.57 us/doc` | `403.7 MB/s` | **`0 B`** across 5,000 docs |
+| `TokenizeUtf8_ZeroAlloc` (BDN, 16x fixture) | `40.123 us` | — | **`0 B`** |
+| `ParseCompactDom` (BDN) | `77.882 us` | Single SoA arena per doc | `343,888 B` |
+| `QueryCompiledCssSelector` (BDN) | `9.101 us` | Compiled selector scan | `864 B` |
+| `ExtractTableToCsv` (BDN) | `2.469 us` | Financial table export | `13,704 B` |
+| `ExtractMainContent` (BDN) | `10.076 us` | Readability + sanitization | `17,736 B` |
+| `ConvertToMarkdown` (BDN) | `13.324 us` | Readability + frontmatter MD | `31,712 B` |
+| `ParseSitemapXml_200Urls` (BDN) | `57.118 us` | Streaming XXE-safe `XmlReader` | `67,192 B` |
+| `UrlBloomFilterContains` (BDN) | `63.47 ns` | Double-hashing bit probe | **`0 B`** |
+| `HtmlSpanTokenizer` (`glacier-scrape bench`, 32.1 KB) | `76.59 us/doc` | `408.9 MB/s` | **`0 B`** across 5,000 docs |
 
 See [BENCHMARKS.md](BENCHMARKS.md) for full reproduction commands and zero-allocation probe tables.
 
 ## Go Deeper
 
+- [Changelog](CHANGELOG.md) — `v2.0.0` release notes and compatibility summary
+- [v2.0.0 Upgrade Plan](docs/V2_UPGRADE_PLAN.md) — architectural specification for the `v2.0.0` upgrade
 - [Tutorial: Getting Started](docs/tutorials/01_getting_started.md) — build, query HTML, and extract CSV tables in under ten minutes
 - [Usage & Recipes](USAGE.md) — selectors, declarative `ScrapeSchema` records, polite crawling, CLI, and Inspector UI
 - [Architecture Blueprint](ARCHITECTURE.md) — Arc42 12-section specification (`DMC-GLACIER-SCRAPE-040-001`)

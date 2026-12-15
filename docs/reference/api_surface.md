@@ -25,7 +25,7 @@
 
 ## `Glacier.Scrape.Dom`
 
-### `CompactHtmlDocument`
+### `CompactHtmlDocument` & `CompactHtmlNode`
 - `static CompactHtmlDocument Parse(string html)`
 - `static CompactHtmlDocument Parse(ReadOnlySpan<char> html)`
 - `static CompactHtmlDocument Parse(ReadOnlySpan<byte> utf8Html)`
@@ -36,6 +36,7 @@
 - `bool HasClass(int nodeId, ReadOnlySpan<char> className)`
 - `CompactHtmlNode? QuerySelector(string selector)`
 - `IReadOnlyList<CompactHtmlNode> QuerySelectorAll(string selector)`
+- `string CompactHtmlNode.ToMarkdown(MarkdownOptions? options = null)` *(v2.0.0)*
 
 ---
 
@@ -60,6 +61,14 @@
 - `IReadOnlyList<ExtractedLink> ExtractLinks(CompactHtmlDocument doc, Uri? baseUri = null)`
 - `PageMetadata ExtractMetadata(CompactHtmlDocument doc, Uri? baseUri = null)`
 - `SchemaExtractionResult ExtractSchema(CompactHtmlDocument doc, ScrapeSchema schema)`
+- `ExtractedContent ExtractMainContent(CompactHtmlDocument doc, ReadabilityOptions? options = null, Uri? baseUri = null)` *(v2.0.0)*
+- `string ToMarkdown(CompactHtmlDocument doc, MarkdownOptions? options = null)` *(v2.0.0)*
+
+### `ContentExtractor` & `HtmlToMarkdownConverter` *(v2.0.0)*
+- `ExtractedContent ContentExtractor.ExtractMainContent(CompactHtmlDocument doc, ReadabilityOptions? options = null, Uri? baseUri = null)` — Scores block candidates, strips boilerplate/hidden nodes, extracts metadata (`Title`, `Byline`, `PublishedDate`, `SiteName`, `Language`, `Excerpt`), and applies `TextSanitizer`.
+- `string HtmlToMarkdownConverter.Convert(CompactHtmlDocument doc, MarkdownOptions? options = null)` — Renders headings, fenced code blocks with language hints, GFM tables, nested lists, blockquotes, resolved links/images, and optional YAML frontmatter.
+- `string HtmlToMarkdownConverter.ConvertNode(CompactHtmlDocument doc, int nodeId, MarkdownOptions? options = null)`
+- `MarkdownDocumentResult HtmlToMarkdownConverter.ConvertWithMetadata(CompactHtmlDocument doc, MarkdownOptions? options = null)`
 
 ---
 
@@ -69,6 +78,27 @@
 - `RobotsTxtDocument RobotsTxtParser.Parse(string content)`
 - `RobotsEvaluation RobotsTxtDocument.Evaluate(string userAgent, string pathAndQuery)`
 - `Task<CrawlReport> PoliteCrawler.CrawlAsync(string seedUrl, CancellationToken cancellationToken = default)`
+- `static string PoliteCrawler.CanonicalizeUrl(Uri uri)`
+- `static string PoliteCrawler.CanonicalizeUrl(Uri uri, UrlCanonicalizationOptions? options)` *(v2.0.0)*
+
+### `SitemapParser` & `FeedParser` *(v2.0.0)*
+- `SitemapDocument SitemapParser.Parse(string xml)` / `Parse(Stream stream, bool isGzipped = false)`
+- `Task<IReadOnlyList<SitemapEntry>> SitemapParser.FetchAndExpandAsync(Uri sitemapUri, HttpClient httpClient, int maxDepth = 2, int maxEntries = 10_000, CancellationToken cancellationToken = default)`
+- `FeedDocument FeedParser.Parse(string xml)` / `Parse(Stream stream)`
+- `IReadOnlyList<FeedLink> FeedParser.DiscoverFeedLinks(CompactHtmlDocument doc, Uri? baseUri = null)`
+
+### `ICrawlFrontier`, `PersistentCrawlFrontier` & `UrlBloomFilter` *(v2.0.0)*
+- `ICrawlFrontier` — Pluggable queue/visited/cache abstraction (`InMemoryCrawlFrontier`, `PersistentCrawlFrontier` with atomic `GLSF` v1 binary checkpointing).
+- `UrlBloomFilter` — Fixed-memory double-hashing Bloom filter with `WriteTo`/`ReadFrom` binary serialization.
+- `CrawlerOptions` v2 properties: `Frontier`, `CheckpointPath`, `CheckpointIntervalPages`, `EnableConditionalRequests`, `DiscoverSitemaps`, `UseBloomFilter`, `CanonicalizationOptions`, `PageRenderer`, `PageRenderOptions`.
+
+---
+
+## `Glacier.Scrape.Browser` *(v2.0.0)*
+
+### `IPageRenderer` & `CdpPageRenderer`
+- `Task<RenderedPageResult> RenderAsync(string url, PageRenderOptions? options = null, CancellationToken cancellationToken = default)` — Managed `ClientWebSocket` + source-generated JSON Chrome DevTools Protocol renderer supporting `WaitForSelector`, `SettleDelay`, `UserAgent`, `ExtraHeaders`, and `EvaluateScriptAsync`.
+- `static string? CdpPageRenderer.TryFindBrowserExecutable()` — Probes standard OS paths for Chrome/Edge/Chromium without throwing.
 
 ---
 

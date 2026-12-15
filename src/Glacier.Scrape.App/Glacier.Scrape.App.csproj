@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>1.0.0</Version>
+    <Version>2.0.0</Version>
     <ApplicationTitle>Glacier Scrape Inspector</ApplicationTitle>
     <ApplicationIcon>wwwroot\app.ico</ApplicationIcon>
     <Authors>Ian Cowley</Authors>
