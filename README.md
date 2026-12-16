@@ -86,6 +86,8 @@ See [BENCHMARKS.md](BENCHMARKS.md) for full reproduction commands and zero-alloc
 - [Changelog](CHANGELOG.md) — `v2.0.0` release notes and compatibility summary
 - [v2.0.0 Upgrade Plan](docs/V2_UPGRADE_PLAN.md) — architectural specification for the `v2.0.0` upgrade
 - [Tutorial: Getting Started](docs/tutorials/01_getting_started.md) — build, query HTML, and extract CSV tables in under ten minutes
+- [Tutorial: Glacier.Scrape 2.0 Deep Dive](docs/tutorials/02_v2_deep_dive.md) — Readability, Markdown RAG, `PersistentCrawlFrontier`, and `CdpPageRenderer`
+- [User Manual](docs/manual.md) — operator guide for core APIs, CLI commands, and `Glacier Scrape Inspector`
 - [Usage & Recipes](USAGE.md) — selectors, declarative `ScrapeSchema` records, polite crawling, CLI, and Inspector UI
 - [Architecture Blueprint](ARCHITECTURE.md) — Arc42 12-section specification (`DMC-GLACIER-SCRAPE-040-001`)
 - [API Reference](docs/reference/api_surface.md), [CLI Arguments](docs/reference/cli_arguments.md), and [Architecture Rationale](docs/explanation/architecture_rationale.md)

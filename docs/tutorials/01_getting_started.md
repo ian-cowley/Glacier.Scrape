@@ -90,6 +90,8 @@ Console.WriteLine(markdown);
 
 ## Next Steps
 
+- Continue to [Tutorial: Glacier.Scrape 2.0 Deep Dive](02_v2_deep_dive.md) for Readability extraction, RAG Markdown, `PersistentCrawlFrontier`, and `CdpPageRenderer`.
+- Read the [User Manual](../manual.md) for tokenizer, selector, crawler, and Inspector UI workflows.
 - Run `glacier-scrape select sample:ecommerce ".product-card .price" --json` to query from the terminal.
 - Run `glacier-scrape markdown sample:news --readability --frontmatter` to emit clean RAG Markdown.
 - Launch `Glacier.Scrape.App` to inspect DOM nodes, test selectors, and preview Markdown interactively.
