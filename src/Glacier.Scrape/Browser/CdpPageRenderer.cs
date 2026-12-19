@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Glacier.Scrape.Dom;
+using Glacier.Scrape.Net;
 
 namespace Glacier.Scrape.Browser;
 
@@ -55,6 +56,7 @@ public sealed class CdpConnectionOptions
     public Uri? HttpEndpoint { get; set; }
     public string? BrowserExecutablePath { get; set; }
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);
+    public bool AllowLoopbackForTesting { get; set; } = true;
 }
 
 internal sealed class CdpTargetInfo
@@ -164,7 +166,7 @@ public sealed class CdpPageRenderer : IPageRenderer, IAsyncDisposable
         }
         else
         {
-            _http = new HttpClient();
+            _http = new HttpClient(SsrfGuard.CreateSafeHandler(_connection.AllowLoopbackForTesting), disposeHandler: true);
             _ownsHttp = true;
         }
         _http.Timeout = _connection.ConnectTimeout;
@@ -403,10 +405,16 @@ public sealed class CdpPageRenderer : IPageRenderer, IAsyncDisposable
     private async Task<Uri> ResolveWebSocketEndpointAsync(CancellationToken ct)
     {
         if (_connection.WebSocketEndpoint is not null)
+        {
+            SsrfGuard.ValidateWebSocketUri(_connection.WebSocketEndpoint, expectedHttpOrigin: null, _connection.AllowLoopbackForTesting);
             return _connection.WebSocketEndpoint;
+        }
 
         if (_connection.HttpEndpoint is not null)
+        {
+            SsrfGuard.ValidateHttpUri(_connection.HttpEndpoint, _connection.AllowLoopbackForTesting);
             return await DiscoverWebSocketFromHttpAsync(_connection.HttpEndpoint, ct);
+        }
 
         string? exe = _connection.BrowserExecutablePath;
         if (string.IsNullOrWhiteSpace(exe))
@@ -424,31 +432,46 @@ public sealed class CdpPageRenderer : IPageRenderer, IAsyncDisposable
     private async Task<Uri> DiscoverWebSocketFromHttpAsync(Uri httpEndpoint, CancellationToken ct)
     {
         var listUri = new Uri(httpEndpoint, "/json/list");
-        using HttpResponseMessage listResp = await _http.GetAsync(listUri, ct);
-        listResp.EnsureSuccessStatusCode();
-
-        string listJson = await listResp.Content.ReadAsStringAsync(ct);
-        List<CdpTargetInfo>? targets = JsonSerializer.Deserialize(listJson, CdpJsonContext.Default.ListCdpTargetInfo);
-        CdpTargetInfo? pageTarget = targets?.FirstOrDefault(t =>
-            string.Equals(t.Type, "page", StringComparison.OrdinalIgnoreCase) &&
-            !string.IsNullOrWhiteSpace(t.WebSocketDebuggerUrl))
-            ?? targets?.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.WebSocketDebuggerUrl));
-
-        if (pageTarget?.WebSocketDebuggerUrl is not null &&
-            Uri.TryCreate(pageTarget.WebSocketDebuggerUrl, UriKind.Absolute, out Uri? wsUri))
+        var (listResp, _) = await SsrfGuard.SendSafeGetAsync(
+            _http, listUri,
+            allowLoopbackForTesting: _connection.AllowLoopbackForTesting,
+            sameHostOnly: true,
+            cancellationToken: ct);
+        using (listResp)
         {
-            return wsUri;
+            listResp.EnsureSuccessStatusCode();
+            string listJson = await SsrfGuard.ReadBoundedStringAsync(listResp.Content, SsrfGuard.DefaultMaxCdpJsonBytes, ct);
+            List<CdpTargetInfo>? targets = JsonSerializer.Deserialize(listJson, CdpJsonContext.Default.ListCdpTargetInfo);
+            CdpTargetInfo? pageTarget = targets?.FirstOrDefault(t =>
+                string.Equals(t.Type, "page", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(t.WebSocketDebuggerUrl))
+                ?? targets?.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.WebSocketDebuggerUrl));
+
+            if (pageTarget?.WebSocketDebuggerUrl is not null &&
+                Uri.TryCreate(pageTarget.WebSocketDebuggerUrl, UriKind.Absolute, out Uri? wsUri))
+            {
+                SsrfGuard.ValidateWebSocketUri(wsUri, httpEndpoint, _connection.AllowLoopbackForTesting);
+                return wsUri;
+            }
         }
 
         var versionUri = new Uri(httpEndpoint, "/json/version");
-        using HttpResponseMessage verResp = await _http.GetAsync(versionUri, ct);
-        verResp.EnsureSuccessStatusCode();
-        string verJson = await verResp.Content.ReadAsStringAsync(ct);
-        CdpTargetInfo? verInfo = JsonSerializer.Deserialize(verJson, CdpJsonContext.Default.CdpTargetInfo);
-        if (verInfo?.WebSocketDebuggerUrl is not null &&
-            Uri.TryCreate(verInfo.WebSocketDebuggerUrl, UriKind.Absolute, out Uri? verWsUri))
+        var (verResp, _) = await SsrfGuard.SendSafeGetAsync(
+            _http, versionUri,
+            allowLoopbackForTesting: _connection.AllowLoopbackForTesting,
+            sameHostOnly: true,
+            cancellationToken: ct);
+        using (verResp)
         {
-            return verWsUri;
+            verResp.EnsureSuccessStatusCode();
+            string verJson = await SsrfGuard.ReadBoundedStringAsync(verResp.Content, SsrfGuard.DefaultMaxCdpJsonBytes, ct);
+            CdpTargetInfo? verInfo = JsonSerializer.Deserialize(verJson, CdpJsonContext.Default.CdpTargetInfo);
+            if (verInfo?.WebSocketDebuggerUrl is not null &&
+                Uri.TryCreate(verInfo.WebSocketDebuggerUrl, UriKind.Absolute, out Uri? verWsUri))
+            {
+                SsrfGuard.ValidateWebSocketUri(verWsUri, httpEndpoint, _connection.AllowLoopbackForTesting);
+                return verWsUri;
+            }
         }
 
         throw new InvalidOperationException($"CDP endpoint '{httpEndpoint}' returned no webSocketDebuggerUrl.");
@@ -551,7 +574,11 @@ public sealed class CdpPageRenderer : IPageRenderer, IAsyncDisposable
                     if (result.MessageType == WebSocketMessageType.Close)
                         return;
                     if (result.Count > 0)
+                    {
+                        if (ms.Length + result.Count > SsrfGuard.DefaultMaxWebSocketFrameBytes)
+                            throw new InvalidDataException($"CDP WebSocket frame exceeded maximum allowed size of {SsrfGuard.DefaultMaxWebSocketFrameBytes} bytes.");
                         ms.Write(buffer, 0, result.Count);
+                    }
                 }
                 while (!result.EndOfMessage);
 

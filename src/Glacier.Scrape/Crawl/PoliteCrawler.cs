@@ -5,6 +5,7 @@ using System.Threading.Channels;
 using Glacier.Scrape.Browser;
 using Glacier.Scrape.Dom;
 using Glacier.Scrape.Extract;
+using Glacier.Scrape.Net;
 
 namespace Glacier.Scrape.Crawl;
 
@@ -36,6 +37,7 @@ public sealed class CrawlerOptions
     public UrlCanonicalizationOptions? CanonicalizationOptions { get; set; }
     public IPageRenderer? PageRenderer { get; set; }
     public PageRenderOptions? PageRenderOptions { get; set; }
+    public bool AllowLoopbackForTesting { get; set; }
 }
 
 /// <summary>
@@ -113,7 +115,7 @@ public sealed class PoliteCrawler : IDisposable
         }
         else
         {
-            _http = new HttpClient();
+            _http = new HttpClient(SsrfGuard.CreateSafeHandler(_options.AllowLoopbackForTesting), disposeHandler: true);
             _ownsClient = true;
         }
         _http.Timeout = _options.RequestTimeout;
@@ -214,6 +216,7 @@ public sealed class PoliteCrawler : IDisposable
         {
             throw new ArgumentException($"Invalid HTTP/HTTPS seed URL: '{seedUrl}'", nameof(seedUrl));
         }
+        SsrfGuard.ValidateHttpUri(seedUri, _options.AllowLoopbackForTesting);
 
         var swTotal = Stopwatch.StartNew();
         string canonicalSeed = CanonicalizeUrl(seedUri, _options.CanonicalizationOptions);
@@ -317,12 +320,18 @@ public sealed class PoliteCrawler : IDisposable
                                     foreach (string sm in robots.Sitemaps)
                                     {
                                         discoveredSitemaps.Add(sm);
-                                        if (Uri.TryCreate(itemUri, sm, out Uri? smUri))
+                                        if (Uri.TryCreate(itemUri, sm, out Uri? smUri) &&
+                                            (smUri.Scheme == Uri.UriSchemeHttp || smUri.Scheme == Uri.UriSchemeHttps))
                                         {
+                                            if (_options.SameHostOnly && !smUri.Authority.Equals(itemUri.Authority, StringComparison.OrdinalIgnoreCase))
+                                                continue;
                                             try
                                             {
+                                                SsrfGuard.ValidateHttpUri(smUri, _options.AllowLoopbackForTesting);
                                                 IReadOnlyList<SitemapEntry> smEntries = await SitemapParser.FetchAndExpandAsync(
-                                                    smUri, _http, maxDepth: 2, maxEntries: Math.Max(100, _options.MaxPages * 4), cancellationToken);
+                                                    smUri, _http, maxDepth: 2, maxEntries: Math.Max(100, _options.MaxPages * 4), cancellationToken,
+                                                    allowLoopbackForTesting: _options.AllowLoopbackForTesting,
+                                                    sameHostOnly: _options.SameHostOnly);
                                                 foreach (SitemapEntry entry in smEntries)
                                                 {
                                                     if (!Uri.TryCreate(entry.Loc, UriKind.Absolute, out Uri? entryUri))
@@ -335,6 +344,10 @@ public sealed class PoliteCrawler : IDisposable
                                                     string canonSm = CanonicalizeUrl(entryUri, _options.CanonicalizationOptions);
                                                     EnqueueToFrontier(canonSm, Math.Min(1, _options.MaxDepth));
                                                 }
+                                            }
+                                            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                                            {
+                                                throw;
                                             }
                                             catch
                                             {
@@ -469,18 +482,30 @@ public sealed class PoliteCrawler : IDisposable
     private Task<RobotsTxtDocument> GetRobotsAsync(Uri targetUri, CancellationToken cancellationToken)
     {
         string key = $"{targetUri.Scheme}://{targetUri.Authority}";
-        return _robotsCache.GetOrAdd(key, async _ =>
+        return _robotsCache.GetOrAdd(key, async k =>
         {
             var robotsUri = new Uri($"{targetUri.Scheme}://{targetUri.Authority}/robots.txt");
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, robotsUri);
-                using HttpResponseMessage resp = await _http.SendAsync(req, cancellationToken);
-                if (!resp.IsSuccessStatusCode)
-                    return RobotsTxtDocument.Empty;
+                var (resp, _) = await SsrfGuard.SendSafeGetAsync(
+                    _http,
+                    robotsUri,
+                    allowLoopbackForTesting: _options.AllowLoopbackForTesting,
+                    sameHostOnly: true,
+                    cancellationToken: cancellationToken);
+                using (resp)
+                {
+                    if (!resp.IsSuccessStatusCode)
+                        return RobotsTxtDocument.Empty;
 
-                string body = await resp.Content.ReadAsStringAsync(cancellationToken);
-                return RobotsTxtParser.Parse(body);
+                    string body = await SsrfGuard.ReadBoundedStringAsync(resp.Content, SsrfGuard.DefaultMaxRobotsBytes, cancellationToken);
+                    return RobotsTxtParser.Parse(body);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                _robotsCache.TryRemove(k, out _);
+                throw;
             }
             catch
             {
@@ -564,16 +589,24 @@ public sealed class PoliteCrawler : IDisposable
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                if (cachedEntry is not null && _options.EnableConditionalRequests)
+                var (resp, finalUri) = await SsrfGuard.SendSafeGetAsync(
+                    _http,
+                    url,
+                    req =>
+                    {
+                        if (cachedEntry is not null && _options.EnableConditionalRequests)
+                        {
+                            if (!string.IsNullOrWhiteSpace(cachedEntry.ETag))
+                                req.Headers.TryAddWithoutValidation("If-None-Match", cachedEntry.ETag);
+                            if (!string.IsNullOrWhiteSpace(cachedEntry.LastModified))
+                                req.Headers.TryAddWithoutValidation("If-Modified-Since", cachedEntry.LastModified);
+                        }
+                    },
+                    allowLoopbackForTesting: _options.AllowLoopbackForTesting,
+                    sameHostOnly: _options.SameHostOnly,
+                    cancellationToken: cancellationToken);
+                using (resp)
                 {
-                    if (!string.IsNullOrWhiteSpace(cachedEntry.ETag))
-                        req.Headers.TryAddWithoutValidation("If-None-Match", cachedEntry.ETag);
-                    if (!string.IsNullOrWhiteSpace(cachedEntry.LastModified))
-                        req.Headers.TryAddWithoutValidation("If-Modified-Since", cachedEntry.LastModified);
-                }
-
-                using HttpResponseMessage resp = await _http.SendAsync(req, cancellationToken);
                 lastStatus = resp.StatusCode;
 
                 if (IsTransientStatus(resp.StatusCode) && attempt < _options.MaxRetries)
@@ -608,7 +641,7 @@ public sealed class PoliteCrawler : IDisposable
                     };
                 }
 
-                string html = await resp.Content.ReadAsStringAsync(cancellationToken);
+                string html = await SsrfGuard.ReadBoundedStringAsync(resp.Content, SsrfGuard.DefaultMaxHtmlBytes, cancellationToken);
                 sw.Stop();
 
                 if (!resp.IsSuccessStatusCode)
@@ -628,8 +661,8 @@ public sealed class PoliteCrawler : IDisposable
                 }
 
                 CompactHtmlDocument doc = CompactHtmlDocument.Parse(html);
-                PageMetadata meta = StructuredExtractor.ExtractMetadata(doc, url);
-                IReadOnlyList<ExtractedLink> extracted = StructuredExtractor.ExtractLinks(doc, url);
+                PageMetadata meta = StructuredExtractor.ExtractMetadata(doc, finalUri);
+                IReadOnlyList<ExtractedLink> extracted = StructuredExtractor.ExtractLinks(doc, finalUri);
                 var links = extracted
                     .Where(l => l.TagName == "a")
                     .Select(l => l.Url)
@@ -638,7 +671,7 @@ public sealed class PoliteCrawler : IDisposable
 
                 return new CrawledPage
                 {
-                    Url = url.AbsoluteUri,
+                    Url = finalUri.AbsoluteUri,
                     CanonicalUrl = meta.CanonicalUrl,
                     StatusCode = (int)resp.StatusCode,
                     Depth = depth,
@@ -651,6 +684,7 @@ public sealed class PoliteCrawler : IDisposable
                     ETag = etag,
                     LastModified = lastModified
                 };
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

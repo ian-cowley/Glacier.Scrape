@@ -612,6 +612,8 @@ public sealed class CompactHtmlDocument
         return list;
     }
 
+    public const int MaxTraversalDepth = 64;
+
     public string GetInnerText(int nodeId)
     {
         if (_kinds[nodeId] == CompactNodeKind.Text)
@@ -620,29 +622,52 @@ public sealed class CompactHtmlDocument
             return string.Empty;
 
         var sb = new StringBuilder();
-        AppendInnerTextRecursive(nodeId, sb, skipHiddenTags: true);
+        AppendInnerTextIterative(nodeId, sb, skipHiddenTags: true);
         return sb.ToString();
     }
 
-    private void AppendInnerTextRecursive(int nodeId, StringBuilder sb, bool skipHiddenTags)
+    private void AppendInnerTextIterative(int rootId, StringBuilder sb, bool skipHiddenTags)
     {
-        int child = _firstChild[nodeId];
-        while (child >= 0)
+        var stack = new Stack<(int NodeId, int Depth)>();
+        var children = new List<int>();
+        PushChildrenReverse(rootId, 1, stack, children);
+
+        while (stack.Count > 0)
         {
-            CompactNodeKind kind = _kinds[child];
+            var (nodeId, depth) = stack.Pop();
+            if (depth > MaxTraversalDepth)
+                continue;
+
+            CompactNodeKind kind = _kinds[nodeId];
             if (kind == CompactNodeKind.Text)
             {
-                sb.Append(_charArena, _sliceStart[child], _sliceLength[child]);
+                sb.Append(_charArena, _sliceStart[nodeId], _sliceLength[nodeId]);
             }
             else if (kind == CompactNodeKind.Element)
             {
-                ReadOnlySpan<char> tag = GetTagName(child);
+                ReadOnlySpan<char> tag = GetTagName(nodeId);
                 if (!skipHiddenTags || (!tag.Equals("script", StringComparison.Ordinal) && !tag.Equals("style", StringComparison.Ordinal)))
                 {
-                    AppendInnerTextRecursive(child, sb, skipHiddenTags);
+                    PushChildrenReverse(nodeId, depth + 1, stack, children);
                 }
             }
+        }
+    }
+
+    private void PushChildrenReverse(int nodeId, int childDepth, Stack<(int NodeId, int Depth)> stack, List<int> children)
+    {
+        if (childDepth > MaxTraversalDepth)
+            return;
+        children.Clear();
+        int child = _firstChild[nodeId];
+        while (child >= 0)
+        {
+            children.Add(child);
             child = _nextSibling[child];
+        }
+        for (int i = children.Count - 1; i >= 0; i--)
+        {
+            stack.Push((children[i], childDepth));
         }
     }
 
@@ -678,7 +703,11 @@ public sealed class CompactHtmlDocument
     public string GetInnerHtml(int nodeId)
     {
         if (_kinds[nodeId] == CompactNodeKind.Text)
-            return new string(_charArena, _sliceStart[nodeId], _sliceLength[nodeId]);
+        {
+            var tsb = new StringBuilder(_sliceLength[nodeId]);
+            AppendEscapedText(_charArena.AsSpan(_sliceStart[nodeId], _sliceLength[nodeId]), tsb);
+            return tsb.ToString();
+        }
         if (_kinds[nodeId] == CompactNodeKind.Comment)
             return string.Empty;
 
@@ -686,7 +715,7 @@ public sealed class CompactHtmlDocument
         int child = _firstChild[nodeId];
         while (child >= 0)
         {
-            AppendOuterHtmlRecursive(child, sb);
+            AppendOuterHtmlIterative(child, sb);
             child = _nextSibling[child];
         }
         return sb.ToString();
@@ -697,61 +726,117 @@ public sealed class CompactHtmlDocument
         if (_kinds[nodeId] == CompactNodeKind.Document)
             return GetInnerHtml(nodeId);
         var sb = new StringBuilder();
-        AppendOuterHtmlRecursive(nodeId, sb);
+        AppendOuterHtmlIterative(nodeId, sb);
         return sb.ToString();
     }
 
-    private void AppendOuterHtmlRecursive(int nodeId, StringBuilder sb)
+    private void AppendOuterHtmlIterative(int rootId, StringBuilder sb)
     {
-        CompactNodeKind kind = _kinds[nodeId];
-        if (kind == CompactNodeKind.Text)
-        {
-            sb.Append(_charArena, _sliceStart[nodeId], _sliceLength[nodeId]);
-            return;
-        }
-        if (kind == CompactNodeKind.Comment)
-        {
-            sb.Append("<!--");
-            sb.Append(_charArena, _sliceStart[nodeId], _sliceLength[nodeId]);
-            sb.Append("-->");
-            return;
-        }
-        if (kind != CompactNodeKind.Element)
-            return;
+        var stack = new Stack<(int NodeId, int Depth, bool IsClose)>();
+        var children = new List<int>();
+        stack.Push((rootId, 0, false));
 
-        ReadOnlySpan<char> tag = GetTagName(nodeId);
-        sb.Append('<').Append(tag);
-        int aStart = _attrStart[nodeId];
-        int aCount = _attrCount[nodeId];
-        for (int i = 0; i < aCount; i++)
+        while (stack.Count > 0)
         {
-            ref readonly CompactAttributeSlice a = ref _attrs[aStart + i];
-            sb.Append(' ').Append(_charArena, a.NameStart, a.NameLength);
-            if (a.HasValue)
+            var (nodeId, depth, isClose) = stack.Pop();
+            if (isClose)
             {
-                sb.Append("=\"");
-                ReadOnlySpan<char> val = _charArena.AsSpan(a.ValueStart, a.ValueLength);
-                foreach (char ch in val)
+                sb.Append("</").Append(GetTagName(nodeId)).Append('>');
+                continue;
+            }
+            if (depth > MaxTraversalDepth)
+                continue;
+
+            CompactNodeKind kind = _kinds[nodeId];
+            if (kind == CompactNodeKind.Text)
+            {
+                int parent = _parents[nodeId];
+                bool isRaw = parent > 0 && _kinds[parent] == CompactNodeKind.Element && IsRawTextTag(GetTagName(parent));
+                ReadOnlySpan<char> text = _charArena.AsSpan(_sliceStart[nodeId], _sliceLength[nodeId]);
+                if (isRaw)
+                    sb.Append(text);
+                else
+                    AppendEscapedText(text, sb);
+                continue;
+            }
+            if (kind == CompactNodeKind.Comment)
+            {
+                sb.Append("<!--");
+                string comment = new string(_charArena, _sliceStart[nodeId], _sliceLength[nodeId])
+                    .Replace("-->", "--&gt;", StringComparison.Ordinal)
+                    .Replace("--!>", "--!&gt;", StringComparison.Ordinal);
+                sb.Append(comment);
+                sb.Append("-->");
+                continue;
+            }
+            if (kind != CompactNodeKind.Element)
+                continue;
+
+            ReadOnlySpan<char> tag = GetTagName(nodeId);
+            sb.Append('<').Append(tag);
+            int aStart = _attrStart[nodeId];
+            int aCount = _attrCount[nodeId];
+            for (int i = 0; i < aCount; i++)
+            {
+                ref readonly CompactAttributeSlice a = ref _attrs[aStart + i];
+                sb.Append(' ').Append(_charArena, a.NameStart, a.NameLength);
+                if (a.HasValue)
                 {
-                    if (ch == '"') sb.Append("&quot;");
-                    else sb.Append(ch);
+                    sb.Append("=\"");
+                    AppendEscapedAttribute(_charArena.AsSpan(a.ValueStart, a.ValueLength), sb);
+                    sb.Append('"');
                 }
-                sb.Append('"');
+            }
+            sb.Append('>');
+
+            if (HtmlTagRules.IsVoidElement(tag))
+                continue;
+
+            stack.Push((nodeId, depth, true));
+            if (depth + 1 <= MaxTraversalDepth)
+            {
+                children.Clear();
+                int child = _firstChild[nodeId];
+                while (child >= 0)
+                {
+                    children.Add(child);
+                    child = _nextSibling[child];
+                }
+                for (int i = children.Count - 1; i >= 0; i--)
+                {
+                    stack.Push((children[i], depth + 1, false));
+                }
             }
         }
-        sb.Append('>');
+    }
 
-        if (HtmlTagRules.IsVoidElement(tag))
-            return;
-
-        int child = _firstChild[nodeId];
-        while (child >= 0)
+    internal static void AppendEscapedText(ReadOnlySpan<char> text, StringBuilder sb)
+    {
+        foreach (char ch in text)
         {
-            AppendOuterHtmlRecursive(child, sb);
-            child = _nextSibling[child];
+            switch (ch)
+            {
+                case '&': sb.Append("&amp;"); break;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                default: sb.Append(ch); break;
+            }
         }
+    }
 
-        sb.Append("</").Append(tag).Append('>');
+    internal static void AppendEscapedAttribute(ReadOnlySpan<char> val, StringBuilder sb)
+    {
+        foreach (char ch in val)
+        {
+            switch (ch)
+            {
+                case '&': sb.Append("&amp;"); break;
+                case '"': sb.Append("&quot;"); break;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                default: sb.Append(ch); break;
+            }
+        }
     }
 
     public CompactHtmlNode? QuerySelector(string selector) => QuerySelector(0, selector);

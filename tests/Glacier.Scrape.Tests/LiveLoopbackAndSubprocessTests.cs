@@ -163,7 +163,8 @@ public sealed class LiveLoopbackAndSubprocessTests : IDisposable
             RetryBaseDelay = TimeSpan.FromMilliseconds(15),
             MaxRetries = 2,
             RespectRobotsTxt = true,
-            SameHostOnly = true
+            SameHostOnly = true,
+            AllowLoopbackForTesting = true
         };
 
         using var crawler = new PoliteCrawler(options);
@@ -251,7 +252,7 @@ public sealed class LiveLoopbackAndSubprocessTests : IDisposable
         Assert.Contains("DISALLOW", rob.Stdout);
 
         // crawl against loopback
-        var crl = await RunCliProcessAsync(exe, $"crawl \"{_baseUrl}\" --max-pages 5 --delay-ms 5 --json");
+        var crl = await RunCliProcessAsync(exe, $"crawl \"{_baseUrl}\" --max-pages 5 --delay-ms 5 --allow-local --json");
         Assert.Equal(0, crl.ExitCode);
         Assert.Contains("\"successCount\": 3", crl.Stdout);
 

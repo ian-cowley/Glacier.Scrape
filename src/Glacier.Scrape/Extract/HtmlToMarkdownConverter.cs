@@ -132,16 +132,33 @@ public static class HtmlToMarkdownConverter
         private readonly int _rootNodeId;
         private int _listDepth;
         private int _blockquoteDepth;
+        private int _depth;
 
-        public RenderContext(CompactHtmlDocument doc, MarkdownOptions options, StringBuilder sb, int rootNodeId)
+        public RenderContext(CompactHtmlDocument doc, MarkdownOptions options, StringBuilder sb, int rootNodeId, int initialDepth = 0)
         {
             _doc = doc;
             _options = options;
             _sb = sb;
             _rootNodeId = rootNodeId;
+            _depth = initialDepth;
         }
 
         public void RenderNode(int nodeId, bool isRoot = false)
+        {
+            if (_depth > CompactHtmlDocument.MaxTraversalDepth)
+                return;
+            _depth++;
+            try
+            {
+                RenderNodeCore(nodeId, isRoot);
+            }
+            finally
+            {
+                _depth--;
+            }
+        }
+
+        private void RenderNodeCore(int nodeId, bool isRoot)
         {
             CompactNodeKind kind = _doc.GetKind(nodeId);
             if (kind == CompactNodeKind.Comment)
@@ -257,7 +274,7 @@ public static class HtmlToMarkdownConverter
                 EnsureBlankLine();
                 _blockquoteDepth++;
                 var inner = new StringBuilder();
-                var subCtx = new RenderContext(_doc, _options, inner, nodeId);
+                var subCtx = new RenderContext(_doc, _options, inner, nodeId, _depth);
                 subCtx.RenderChildren(nodeId);
                 _blockquoteDepth--;
 
@@ -331,7 +348,7 @@ public static class HtmlToMarkdownConverter
             string? rawHref = _doc.GetAttribute(nodeId, "href")?.Trim();
 
             if (!_options.IncludeLinks || string.IsNullOrEmpty(rawHref) ||
-                rawHref.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+                !ContentExtractor.IsSafeHtmlUri(rawHref))
             {
                 _sb.Append(label);
                 return;
@@ -342,7 +359,8 @@ public static class HtmlToMarkdownConverter
                 label = resolved;
 
             string escapedLabel = label.Replace("[", "\\[").Replace("]", "\\]");
-            _sb.Append('[').Append(escapedLabel).Append("](").Append(resolved).Append(')');
+            string escapedUrl = EscapeMarkdownUrl(resolved);
+            _sb.Append('[').Append(escapedLabel).Append("](").Append(escapedUrl).Append(')');
         }
 
         private void RenderImage(int nodeId)
@@ -351,13 +369,21 @@ public static class HtmlToMarkdownConverter
                 return;
 
             string? rawSrc = _doc.GetAttribute(nodeId, "src")?.Trim();
-            if (string.IsNullOrEmpty(rawSrc))
+            if (string.IsNullOrEmpty(rawSrc) || !ContentExtractor.IsSafeHtmlUri(rawSrc) ||
+                rawSrc.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
                 return;
 
             string resolved = StructuredExtractor.ResolveUrl(rawSrc, _options.BaseUri);
             string alt = (_doc.GetAttribute(nodeId, "alt") ?? string.Empty).Trim().Replace("[", "\\[").Replace("]", "\\]");
-            _sb.Append("![").Append(alt).Append("](").Append(resolved).Append(')');
+            _sb.Append("![").Append(alt).Append("](").Append(EscapeMarkdownUrl(resolved)).Append(')');
         }
+
+        private static string EscapeMarkdownUrl(string url) =>
+            url.Replace("(", "%28", StringComparison.Ordinal)
+               .Replace(")", "%29", StringComparison.Ordinal)
+               .Replace(" ", "%20", StringComparison.Ordinal)
+               .Replace("\r", string.Empty, StringComparison.Ordinal)
+               .Replace("\n", string.Empty, StringComparison.Ordinal);
 
         private void RenderFencedCodeBlock(int nodeId)
         {
@@ -543,7 +569,7 @@ public static class HtmlToMarkdownConverter
         private string CollectInlineText(int nodeId)
         {
             var inlineSb = new StringBuilder();
-            var inlineCtx = new RenderContext(_doc, _options, inlineSb, _rootNodeId);
+            var inlineCtx = new RenderContext(_doc, _options, inlineSb, _rootNodeId, _depth);
             inlineCtx.RenderChildren(nodeId);
             return inlineSb.ToString();
         }
