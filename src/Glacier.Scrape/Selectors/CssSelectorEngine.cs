@@ -157,8 +157,10 @@ public sealed class CompiledCssSelector
         return MatchFirstInSubtree(doc, rootNodeId);
     }
 
-    private int MatchFirstInSubtree(CompactHtmlDocument doc, int rootNodeId)
+    private int MatchFirstInSubtree(CompactHtmlDocument doc, int rootNodeId, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return -1;
         int child = doc.GetFirstChildId(rootNodeId);
         while (child >= 0)
         {
@@ -166,7 +168,7 @@ public sealed class CompiledCssSelector
             {
                 if (Matches(doc, child))
                     return child;
-                int nested = MatchFirstInSubtree(doc, child);
+                int nested = MatchFirstInSubtree(doc, child, depth + 1);
                 if (nested >= 0)
                     return nested;
             }
@@ -211,8 +213,10 @@ public sealed class CompiledCssSelector
         return list.ToArray();
     }
 
-    private void CollectSubtreeMatches(CompactHtmlDocument doc, int rootNodeId, List<CompactHtmlNode> results)
+    private void CollectSubtreeMatches(CompactHtmlDocument doc, int rootNodeId, List<CompactHtmlNode> results, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         int child = doc.GetFirstChildId(rootNodeId);
         while (child >= 0)
         {
@@ -220,14 +224,16 @@ public sealed class CompiledCssSelector
             {
                 if (Matches(doc, child))
                     results.Add(new CompactHtmlNode(doc, child));
-                CollectSubtreeMatches(doc, child, results);
+                CollectSubtreeMatches(doc, child, results, depth + 1);
             }
             child = doc.GetNextSiblingId(child);
         }
     }
 
-    private void CollectSubtreeMatchIds(CompactHtmlDocument doc, int rootNodeId, List<int> results)
+    private void CollectSubtreeMatchIds(CompactHtmlDocument doc, int rootNodeId, List<int> results, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         int child = doc.GetFirstChildId(rootNodeId);
         while (child >= 0)
         {
@@ -235,7 +241,7 @@ public sealed class CompiledCssSelector
             {
                 if (Matches(doc, child))
                     results.Add(child);
-                CollectSubtreeMatchIds(doc, child, results);
+                CollectSubtreeMatchIds(doc, child, results, depth + 1);
             }
             child = doc.GetNextSiblingId(child);
         }
@@ -244,42 +250,56 @@ public sealed class CompiledCssSelector
     private static bool MatchesComplex(CompactHtmlDocument doc, int nodeId, ComplexSelector complex)
     {
         SelectorStep[] steps = complex.Steps;
-        return MatchesStepRecursive(doc, nodeId, steps, steps.Length - 1);
+        HashSet<long>? failed = null;
+        return MatchesStepRecursive(doc, nodeId, steps, steps.Length - 1, depth: 0, ref failed);
     }
 
-    private static bool MatchesStepRecursive(CompactHtmlDocument doc, int nodeId, SelectorStep[] steps, int stepIndex)
+    private static bool MatchesStepRecursive(CompactHtmlDocument doc, int nodeId, SelectorStep[] steps, int stepIndex, int depth, ref HashSet<long>? failed)
     {
-        if (nodeId <= 0 || doc.GetKind(nodeId) != CompactNodeKind.Element)
+        if (depth > CompactHtmlDocument.MaxTraversalDepth || nodeId <= 0 || doc.GetKind(nodeId) != CompactNodeKind.Element)
+            return false;
+
+        long memoKey = ((long)nodeId << 16) | (uint)stepIndex;
+        if (failed is not null && failed.Contains(memoKey))
             return false;
 
         if (!MatchesCompound(doc, nodeId, steps[stepIndex].Compound))
+        {
+            (failed ??= []).Add(memoKey);
             return false;
+        }
 
         if (stepIndex == 0)
             return true;
 
+        bool matched = false;
         CombinatorKind combinator = steps[stepIndex - 1].CombinatorToNext;
         switch (combinator)
         {
             case CombinatorKind.Child:
-                return MatchesStepRecursive(doc, doc.GetParentId(nodeId), steps, stepIndex - 1);
+                matched = MatchesStepRecursive(doc, doc.GetParentId(nodeId), steps, stepIndex - 1, depth + 1, ref failed);
+                break;
 
             case CombinatorKind.Descendant:
             {
                 int ancestor = doc.GetParentId(nodeId);
                 while (ancestor > 0)
                 {
-                    if (MatchesStepRecursive(doc, ancestor, steps, stepIndex - 1))
-                        return true;
+                    if (MatchesStepRecursive(doc, ancestor, steps, stepIndex - 1, depth + 1, ref failed))
+                    {
+                        matched = true;
+                        break;
+                    }
                     ancestor = doc.GetParentId(ancestor);
                 }
-                return false;
+                break;
             }
 
             case CombinatorKind.AdjacentSibling:
             {
                 int prev = GetPrevElementSibling(doc, nodeId);
-                return prev > 0 && MatchesStepRecursive(doc, prev, steps, stepIndex - 1);
+                matched = prev > 0 && MatchesStepRecursive(doc, prev, steps, stepIndex - 1, depth + 1, ref failed);
+                break;
             }
 
             case CombinatorKind.GeneralSibling:
@@ -287,16 +307,20 @@ public sealed class CompiledCssSelector
                 int prev = GetPrevElementSibling(doc, nodeId);
                 while (prev > 0)
                 {
-                    if (MatchesStepRecursive(doc, prev, steps, stepIndex - 1))
-                        return true;
+                    if (MatchesStepRecursive(doc, prev, steps, stepIndex - 1, depth + 1, ref failed))
+                    {
+                        matched = true;
+                        break;
+                    }
                     prev = GetPrevElementSibling(doc, prev);
                 }
-                return false;
+                break;
             }
-
-            default:
-                return false;
         }
+
+        if (!matched)
+            (failed ??= []).Add(memoKey);
+        return matched;
     }
 
     private static int GetPrevElementSibling(CompactHtmlDocument doc, int nodeId)
@@ -491,13 +515,16 @@ public static class CssSelectorEngine
 
     private ref struct SelectorParser
     {
+        private const int MaxSelectorNestingDepth = 16;
         private readonly string _input;
         private int _pos;
+        private int _nestingDepth;
 
         public SelectorParser(string input)
         {
             _input = input;
             _pos = 0;
+            _nestingDepth = 0;
         }
 
         public CompiledCssSelector ParseSelectorList()
@@ -572,6 +599,8 @@ public static class CssSelectorEngine
                     throw new CssSelectorException("Expected selector after combinator", _pos);
 
                 steps[^1].CombinatorToNext = comb;
+                if (steps.Count >= CompactHtmlDocument.MaxTraversalDepth)
+                    throw new CssSelectorException($"Selector exceeded maximum step count ({CompactHtmlDocument.MaxTraversalDepth})", _pos);
                 steps.Add(new SelectorStep(ParseCompoundSelector()));
             }
 
@@ -769,9 +798,12 @@ public static class CssSelectorEngine
 
             if (name == "not")
             {
+                if (_nestingDepth >= MaxSelectorNestingDepth)
+                    throw new CssSelectorException($"Nested :not() exceeded maximum depth ({MaxSelectorNestingDepth})", _pos);
                 if (_pos >= _input.Length || _input[_pos] != '(')
                     throw new CssSelectorException("Expected '(' after :not", _pos);
                 _pos++;
+                _nestingDepth++;
                 SkipWhitespace();
                 var branches = new List<ComplexSelector>();
                 while (true)
@@ -789,6 +821,7 @@ public static class CssSelectorEngine
                 if (_pos >= _input.Length || _input[_pos] != ')')
                     throw new CssSelectorException("Unclosed :not(...)", _pos);
                 _pos++;
+                _nestingDepth--;
                 return new PseudoCondition(PseudoKind.Not, notSelector: new CompiledCssSelector(_input, branches.ToArray()));
             }
 

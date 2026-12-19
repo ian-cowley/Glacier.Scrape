@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Xml;
 using Glacier.Scrape.Dom;
 using Glacier.Scrape.Extract;
+using Glacier.Scrape.Net;
 
 namespace Glacier.Scrape.Crawl;
 
@@ -76,6 +77,9 @@ public static class FeedParser
     private static readonly XmlReaderSettings ReaderSettings = new()
     {
         DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        MaxCharactersInDocument = SsrfGuard.DefaultMaxSitemapBytes,
+        MaxCharactersFromEntities = 1024,
         IgnoreComments = true,
         IgnoreProcessingInstructions = true,
         IgnoreWhitespace = true
@@ -94,7 +98,8 @@ public static class FeedParser
     public static FeedDocument Parse(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        using var reader = XmlReader.Create(stream, ReaderSettings);
+        using var bounded = new BoundedReadStream(stream, SsrfGuard.DefaultMaxSitemapBytes, leaveOpen: true);
+        using var reader = XmlReader.Create(bounded, ReaderSettings);
         return ParseInternal(reader);
     }
 

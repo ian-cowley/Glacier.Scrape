@@ -232,13 +232,38 @@ public sealed class ScrapeInspectorWebViewE2ETests
             await page.ClickAsync("[data-testid='zoom-toggle-btn']");
             await Assertions.Expect(page.Locator("[data-testid='zoom-toggle-btn']")).ToHaveTextAsync("100%");
 
-            // Crawl Simulator & Robots.txt tab
+            // Readability & Markdown subtab (v2.0.0)
+            await page.SelectOptionAsync("[data-testid='sample-selector']", "news");
+            await page.ClickAsync("[data-testid='subtab-markdown']");
+            await page.WaitForSelectorAsync("[data-testid='readability-score-pill']");
+            await Assertions.Expect(page.Locator("[data-testid='markdown-preview']")).ToContainTextAsync("SIMD");
+            await page.ClickAsync("[data-testid='toggle-frontmatter']");
+            await Assertions.Expect(page.Locator("[data-testid='markdown-preview']")).ToContainTextAsync("title:");
+            await page.ClickAsync("[data-testid='export-markdown-btn']");
+            await Assertions.Expect(page.Locator("[data-testid='export-status']")).ToContainTextAsync("Copied Markdown");
+
+            // Invalid URL fetch status handling (zero uncaught console/page errors)
+            await page.FillAsync("[data-testid='url-fetch-input']", "not-a-valid-url");
+            await page.ClickAsync("[data-testid='url-fetch-btn']");
+            await Assertions.Expect(page.Locator("[data-testid='scrape-app-shell']")).ToContainTextAsync("Enter a valid http:// or https:// URL.");
+
+            // Crawl Simulator, Robots.txt & Sitemap/Feed Discovery tab
+            await page.SelectOptionAsync("[data-testid='sample-selector']", "ecommerce");
             await page.ClickAsync("[data-testid='tab-crawl']");
             await page.WaitForSelectorAsync("[data-testid='robots-test-btn']");
             await page.ClickAsync("[data-testid='robots-test-btn']");
             await Assertions.Expect(page.Locator("[data-testid='robots-verdict']")).ToContainTextAsync("DISALLOW");
             await page.ClickAsync("[data-testid='run-crawl-sim-btn']");
             await page.WaitForSelectorAsync("[data-testid='crawl-results-table']");
+
+            await page.WaitForSelectorAsync("[data-testid='sitemap-feed-panel']");
+            await Assertions.Expect(page.Locator("[data-testid='discovery-results']")).ToContainTextAsync("UrlSet");
+            await page.SelectOptionAsync("[data-testid='discovery-mode-select']", "feed");
+            await Assertions.Expect(page.Locator("[data-testid='discovery-results']")).ToContainTextAsync("Rss");
+            await page.FillAsync("[data-testid='discovery-xml-input']", "<rss><broken");
+            await page.ClickAsync("[data-testid='discovery-parse-btn']");
+            await page.WaitForSelectorAsync("[data-testid='discovery-error']");
+
             await page.ScreenshotAsync(new PageScreenshotOptions
             {
                 Path = Path.Combine(ScreenshotDir, "e2e_crawl_tab.png")

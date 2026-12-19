@@ -67,6 +67,15 @@ public sealed class UiChromeAndA11yAuditTests : TestContext
             {
                 Assert.DoesNotContain("eval(", text, StringComparison.Ordinal);
                 Assert.DoesNotContain("new Function(", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("innerHTML", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("outerHTML", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("document.write(", text, StringComparison.Ordinal);
+            }
+
+            if (Path.GetExtension(file).Equals(".razor", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.DoesNotContain("MarkupString", text, StringComparison.Ordinal);
             }
         }
     }

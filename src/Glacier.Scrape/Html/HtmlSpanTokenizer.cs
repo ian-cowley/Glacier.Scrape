@@ -225,20 +225,23 @@ public ref struct HtmlAttributeEnumerator
     public bool MoveNext()
     {
         int len = _raw.Length;
-        while (_pos < len && IsHtmlWhitespace(_raw[_pos]))
-            _pos++;
-
-        if (_pos >= len)
-            return false;
-
-        int nameStart = _pos;
-        while (_pos < len && !IsHtmlWhitespace(_raw[_pos]) && _raw[_pos] != '=' && _raw[_pos] != '/')
-            _pos++;
-
-        if (_pos == nameStart)
+        int nameStart;
+        while (true)
         {
+            while (_pos < len && IsHtmlWhitespace(_raw[_pos]))
+                _pos++;
+
+            if (_pos >= len)
+                return false;
+
+            nameStart = _pos;
+            while (_pos < len && !IsHtmlWhitespace(_raw[_pos]) && _raw[_pos] != '=' && _raw[_pos] != '/')
+                _pos++;
+
+            if (_pos != nameStart)
+                break;
+
             _pos++;
-            return MoveNext();
         }
 
         ReadOnlySpan<byte> name = _raw.Slice(nameStart, _pos - nameStart);
@@ -321,20 +324,23 @@ public ref struct HtmlCharAttributeEnumerator
     public bool MoveNext()
     {
         int len = _raw.Length;
-        while (_pos < len && IsHtmlWhitespace(_raw[_pos]))
-            _pos++;
-
-        if (_pos >= len)
-            return false;
-
-        int nameStart = _pos;
-        while (_pos < len && !IsHtmlWhitespace(_raw[_pos]) && _raw[_pos] != '=' && _raw[_pos] != '/')
-            _pos++;
-
-        if (_pos == nameStart)
+        int nameStart;
+        while (true)
         {
+            while (_pos < len && IsHtmlWhitespace(_raw[_pos]))
+                _pos++;
+
+            if (_pos >= len)
+                return false;
+
+            nameStart = _pos;
+            while (_pos < len && !IsHtmlWhitespace(_raw[_pos]) && _raw[_pos] != '=' && _raw[_pos] != '/')
+                _pos++;
+
+            if (_pos != nameStart)
+                break;
+
             _pos++;
-            return MoveNext();
         }
 
         ReadOnlySpan<char> name = _raw.Slice(nameStart, _pos - nameStart);

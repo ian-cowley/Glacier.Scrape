@@ -421,8 +421,10 @@ public static class ContentExtractor
         return (chars, commas);
     }
 
-    private static void MeasureInlineSubtree(CompactHtmlDocument doc, int nodeId, ref int chars, ref int commas)
+    private static void MeasureInlineSubtree(CompactHtmlDocument doc, int nodeId, ref int chars, ref int commas, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         int child = doc.GetFirstChildId(nodeId);
         while (child >= 0)
         {
@@ -433,7 +435,7 @@ public static class ContentExtractor
             }
             else if (kind == CompactNodeKind.Element && !IsHardSkipTag(doc.GetTagName(child)))
             {
-                MeasureInlineSubtree(doc, child, ref chars, ref commas);
+                MeasureInlineSubtree(doc, child, ref chars, ref commas, depth + 1);
             }
             child = doc.GetNextSiblingId(child);
         }
@@ -469,8 +471,10 @@ public static class ContentExtractor
         return (total, anchor);
     }
 
-    private static void MeasureDensityRecursive(CompactHtmlDocument doc, int nodeId, bool inAnchor, ref int total, ref int anchor)
+    private static void MeasureDensityRecursive(CompactHtmlDocument doc, int nodeId, bool inAnchor, ref int total, ref int anchor, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         int child = doc.GetFirstChildId(nodeId);
         while (child >= 0)
         {
@@ -487,7 +491,7 @@ public static class ContentExtractor
                 if (!IsHardSkipTag(tag) && !IsHiddenElement(doc, child))
                 {
                     bool childInAnchor = inAnchor || tag.Equals("a", StringComparison.OrdinalIgnoreCase);
-                    MeasureDensityRecursive(doc, child, childInAnchor, ref total, ref anchor);
+                    MeasureDensityRecursive(doc, child, childInAnchor, ref total, ref anchor, depth + 1);
                 }
             }
             child = doc.GetNextSiblingId(child);
@@ -505,8 +509,10 @@ public static class ContentExtractor
         return count;
     }
 
-    private static bool HasSubstantialParagraphs(CompactHtmlDocument doc, int nodeId)
+    private static bool HasSubstantialParagraphs(CompactHtmlDocument doc, int nodeId, int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return false;
         int child = doc.GetFirstChildId(nodeId);
         while (child >= 0)
         {
@@ -515,7 +521,7 @@ public static class ContentExtractor
                 ReadOnlySpan<char> tag = doc.GetTagName(child);
                 if (tag.Equals("p", StringComparison.OrdinalIgnoreCase) && doc.GetNormalizedText(child).Length >= 40)
                     return true;
-                if (HasSubstantialParagraphs(doc, child))
+                if (HasSubstantialParagraphs(doc, child, depth + 1))
                     return true;
             }
             child = doc.GetNextSiblingId(child);
@@ -545,8 +551,11 @@ public static class ContentExtractor
         int nodeId,
         bool stripBoilerplate,
         bool isRoot,
-        StringBuilder sb)
+        StringBuilder sb,
+        int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         CompactNodeKind kind = doc.GetKind(nodeId);
         if (kind == CompactNodeKind.Text)
         {
@@ -577,7 +586,7 @@ public static class ContentExtractor
             int child = doc.GetFirstChildId(nodeId);
             while (child >= 0)
             {
-                CollectCleanPlainText(doc, child, stripBoilerplate, isRoot: false, sb);
+                CollectCleanPlainText(doc, child, stripBoilerplate, isRoot: false, sb, depth + 1);
                 child = doc.GetNextSiblingId(child);
             }
 
@@ -590,7 +599,7 @@ public static class ContentExtractor
         int docChild = doc.GetFirstChildId(nodeId);
         while (docChild >= 0)
         {
-            CollectCleanPlainText(doc, docChild, stripBoilerplate, isRoot: false, sb);
+            CollectCleanPlainText(doc, docChild, stripBoilerplate, isRoot: false, sb, depth + 1);
             docChild = doc.GetNextSiblingId(docChild);
         }
     }
@@ -600,12 +609,15 @@ public static class ContentExtractor
         int nodeId,
         bool stripBoilerplate,
         bool isRoot,
-        StringBuilder sb)
+        StringBuilder sb,
+        int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         CompactNodeKind kind = doc.GetKind(nodeId);
         if (kind == CompactNodeKind.Text)
         {
-            sb.Append(doc.GetRawTextSpan(nodeId));
+            CompactHtmlDocument.AppendEscapedText(doc.GetRawTextSpan(nodeId), sb);
             return;
         }
         if (kind == CompactNodeKind.Comment)
@@ -616,7 +628,7 @@ public static class ContentExtractor
             int c = doc.GetFirstChildId(nodeId);
             while (c >= 0)
             {
-                WriteCleanHtml(doc, c, stripBoilerplate, isRoot: false, sb);
+                WriteCleanHtml(doc, c, stripBoilerplate, isRoot: false, sb, depth + 1);
                 c = doc.GetNextSiblingId(c);
             }
             return;
@@ -626,23 +638,47 @@ public static class ContentExtractor
             return;
 
         ReadOnlySpan<char> tag = doc.GetTagName(nodeId);
-        if (IsHardSkipTag(tag) || IsHiddenElement(doc, nodeId))
+        if (IsHardSkipTag(tag) || IsHiddenElement(doc, nodeId) ||
+            tag.Equals("math", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("xmp", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("object", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("embed", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("form", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("style", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("script", StringComparison.OrdinalIgnoreCase))
+        {
             return;
+        }
         if (!isRoot && stripBoilerplate && IsBoilerplateElement(doc, nodeId))
             return;
 
         sb.Append('<').Append(tag);
         foreach (CompactAttributeSlice a in doc.GetAttributeSlices(nodeId))
         {
-            sb.Append(' ').Append(doc.GetSlice(a.NameStart, a.NameLength));
+            ReadOnlySpan<char> attrName = doc.GetSlice(a.NameStart, a.NameLength);
+            // Strip inline event handlers (on*) and srcdoc/formaction attributes to prevent XSS/mXSS.
+            if (attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase) ||
+                attrName.Equals("srcdoc", StringComparison.OrdinalIgnoreCase) ||
+                attrName.Equals("formaction", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (a.HasValue &&
+                (attrName.Equals("href", StringComparison.OrdinalIgnoreCase) ||
+                 attrName.Equals("src", StringComparison.OrdinalIgnoreCase) ||
+                 attrName.Equals("action", StringComparison.OrdinalIgnoreCase) ||
+                 attrName.Equals("xlink:href", StringComparison.OrdinalIgnoreCase)) &&
+                !IsSafeHtmlUri(doc.GetSlice(a.ValueStart, a.ValueLength)))
+            {
+                continue;
+            }
+
+            sb.Append(' ').Append(attrName);
             if (a.HasValue)
             {
                 sb.Append("=\"");
-                foreach (char ch in doc.GetSlice(a.ValueStart, a.ValueLength))
-                {
-                    if (ch == '"') sb.Append("&quot;");
-                    else sb.Append(ch);
-                }
+                CompactHtmlDocument.AppendEscapedAttribute(doc.GetSlice(a.ValueStart, a.ValueLength), sb);
                 sb.Append('"');
             }
         }
@@ -654,10 +690,24 @@ public static class ContentExtractor
         int child = doc.GetFirstChildId(nodeId);
         while (child >= 0)
         {
-            WriteCleanHtml(doc, child, stripBoilerplate, isRoot: false, sb);
+            WriteCleanHtml(doc, child, stripBoilerplate, isRoot: false, sb, depth + 1);
             child = doc.GetNextSiblingId(child);
         }
         sb.Append("</").Append(tag).Append('>');
+    }
+
+    internal static bool IsSafeHtmlUri(ReadOnlySpan<char> raw)
+    {
+        ReadOnlySpan<char> trimmed = raw.Trim();
+        if (trimmed.IsEmpty) return false;
+        if (trimmed[0] == '#' || trimmed[0] == '/') return true;
+        int colon = trimmed.IndexOf(':');
+        if (colon < 0) return true; // relative path
+
+        ReadOnlySpan<char> scheme = trimmed[..colon];
+        return scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+               scheme.Equals("mailto", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string NormalizeBlockText(string raw)

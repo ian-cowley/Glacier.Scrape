@@ -97,13 +97,25 @@ public sealed class ExtractedTable
 
     private static void WriteCsvCell(StringBuilder sb, string value)
     {
-        if (value.IndexOfAny([',', '"', '\r', '\n']) < 0)
+        string safe = value;
+        if (safe.Length > 0)
         {
-            sb.Append(value);
+            int idx = 0;
+            while (idx < safe.Length && safe[idx] == ' ') idx++;
+            char first = idx < safe.Length ? safe[idx] : safe[0];
+            if (first is '=' or '+' or '-' or '@' or '\t' or '\r')
+            {
+                safe = string.Concat("'", safe);
+            }
+        }
+
+        if (safe.IndexOfAny([',', '"', '\r', '\n']) < 0)
+        {
+            sb.Append(safe);
             return;
         }
         sb.Append('"');
-        foreach (char c in value)
+        foreach (char c in safe)
         {
             if (c == '"') sb.Append("\"\"");
             else sb.Append(c);
@@ -404,8 +416,11 @@ public static class StructuredExtractor
         CompactHtmlDocument doc,
         int nodeId,
         bool inThead,
-        List<(bool IsHeaderRow, List<(string Text, int ColSpan, int RowSpan)> Cells)> rows)
+        List<(bool IsHeaderRow, List<(string Text, int ColSpan, int RowSpan)> Cells)> rows,
+        int depth = 0)
     {
+        if (depth > CompactHtmlDocument.MaxTraversalDepth)
+            return;
         int child = doc.GetFirstChildId(nodeId);
         while (child >= 0)
         {
@@ -447,11 +462,11 @@ public static class StructuredExtractor
                 }
                 else if (tag.Equals("thead", StringComparison.Ordinal))
                 {
-                    CollectTableRows(doc, child, inThead: true, rows);
+                    CollectTableRows(doc, child, inThead: true, rows, depth + 1);
                 }
                 else if (tag.Equals("tbody", StringComparison.Ordinal) || tag.Equals("tfoot", StringComparison.Ordinal))
                 {
-                    CollectTableRows(doc, child, inThead: false, rows);
+                    CollectTableRows(doc, child, inThead: false, rows, depth + 1);
                 }
             }
             child = doc.GetNextSiblingId(child);

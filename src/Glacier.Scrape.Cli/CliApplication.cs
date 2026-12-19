@@ -441,6 +441,9 @@ public static class CliApplication
                 case "--bloom":
                     options.UseBloomFilter = true;
                     break;
+                case "--allow-local":
+                    options.AllowLoopbackForTesting = true;
+                    break;
                 case "--json":
                     jsonMode = true;
                     break;

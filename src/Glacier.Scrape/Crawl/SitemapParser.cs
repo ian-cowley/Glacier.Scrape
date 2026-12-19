@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Xml;
+using Glacier.Scrape.Net;
 
 namespace Glacier.Scrape.Crawl;
 
@@ -60,6 +61,9 @@ public static class SitemapParser
     private static readonly XmlReaderSettings ReaderSettings = new()
     {
         DtdProcessing = DtdProcessing.Prohibit,
+        XmlResolver = null,
+        MaxCharactersInDocument = SsrfGuard.DefaultMaxSitemapBytes,
+        MaxCharactersFromEntities = 1024,
         IgnoreComments = true,
         IgnoreProcessingInstructions = true,
         IgnoreWhitespace = true
@@ -82,7 +86,8 @@ public static class SitemapParser
         if (isGzipped)
         {
             using var gz = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
-            using var reader = XmlReader.Create(gz, ReaderSettings);
+            using var bounded = new BoundedReadStream(gz, SsrfGuard.DefaultMaxSitemapBytes, leaveOpen: true);
+            using var reader = XmlReader.Create(bounded, ReaderSettings);
             return ParseInternal(reader);
         }
 
@@ -95,12 +100,14 @@ public static class SitemapParser
             if (b0 == 0x1F && b1 == 0x8B)
             {
                 using var gz = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
-                using var reader = XmlReader.Create(gz, ReaderSettings);
+                using var bounded = new BoundedReadStream(gz, SsrfGuard.DefaultMaxSitemapBytes, leaveOpen: true);
+                using var reader = XmlReader.Create(bounded, ReaderSettings);
                 return ParseInternal(reader);
             }
         }
 
-        using var plainReader = XmlReader.Create(stream, ReaderSettings);
+        using var plainBounded = new BoundedReadStream(stream, SsrfGuard.DefaultMaxSitemapBytes, leaveOpen: true);
+        using var plainReader = XmlReader.Create(plainBounded, ReaderSettings);
         return ParseInternal(plainReader);
     }
 
@@ -112,52 +119,70 @@ public static class SitemapParser
         HttpClient httpClient,
         int maxDepth = 2,
         int maxEntries = 10_000,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool allowLoopbackForTesting = false,
+        bool sameHostOnly = true,
+        int maxSitemapsFetched = 100)
     {
         ArgumentNullException.ThrowIfNull(sitemapUri);
         ArgumentNullException.ThrowIfNull(httpClient);
 
+        SsrfGuard.ValidateHttpUri(sitemapUri, allowLoopbackForTesting);
+
         var entries = new List<SitemapEntry>();
         var visitedSitemaps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<(Uri Uri, int Depth)>();
+        int fetchedCount = 0;
 
         if (visitedSitemaps.Add(sitemapUri.AbsoluteUri))
             queue.Enqueue((sitemapUri, 0));
 
-        while (queue.Count > 0 && entries.Count < maxEntries)
+        while (queue.Count > 0 && entries.Count < maxEntries && fetchedCount < maxSitemapsFetched)
         {
             (Uri currentUri, int depth) = queue.Dequeue();
-            using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            using HttpResponseMessage resp = await httpClient.SendAsync(req, cancellationToken);
-            if (!resp.IsSuccessStatusCode)
+            if (sameHostOnly && !currentUri.Authority.Equals(sitemapUri.Authority, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            bool isGzip = currentUri.AbsolutePath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ||
-                          resp.Content.Headers.ContentEncoding.Any(e => e.Equals("gzip", StringComparison.OrdinalIgnoreCase)) ||
-                          string.Equals(resp.Content.Headers.ContentType?.MediaType, "application/x-gzip", StringComparison.OrdinalIgnoreCase);
-
-            await using Stream stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms, cancellationToken);
-            ms.Position = 0;
-
-            SitemapDocument doc = Parse(ms, isGzipped: isGzip);
-            foreach (SitemapEntry u in doc.Urls)
+            fetchedCount++;
+            var (resp, finalUri) = await SsrfGuard.SendSafeGetAsync(
+                httpClient,
+                currentUri,
+                allowLoopbackForTesting: allowLoopbackForTesting,
+                sameHostOnly: sameHostOnly,
+                cancellationToken: cancellationToken);
+            using (resp)
             {
-                entries.Add(u);
-                if (entries.Count >= maxEntries)
-                    break;
-            }
+                if (!resp.IsSuccessStatusCode)
+                    continue;
 
-            if (doc.Kind == SitemapKind.SitemapIndex && depth < maxDepth)
-            {
-                foreach (SitemapIndexEntry child in doc.ChildSitemaps)
+                bool isGzip = finalUri.AbsolutePath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ||
+                              resp.Content.Headers.ContentEncoding.Any(e => e.Equals("gzip", StringComparison.OrdinalIgnoreCase)) ||
+                              string.Equals(resp.Content.Headers.ContentType?.MediaType, "application/x-gzip", StringComparison.OrdinalIgnoreCase);
+
+                await using Stream stream = await resp.Content.ReadAsStreamAsync(cancellationToken);
+                byte[] payload = await SsrfGuard.ReadBoundedBytesAsync(stream, SsrfGuard.DefaultMaxSitemapBytes, cancellationToken);
+                using var ms = new MemoryStream(payload, writable: false);
+
+                SitemapDocument doc = Parse(ms, isGzipped: isGzip);
+                foreach (SitemapEntry u in doc.Urls)
                 {
-                    if (Uri.TryCreate(currentUri, child.Loc, out Uri? childUri) &&
-                        (childUri.Scheme == Uri.UriSchemeHttp || childUri.Scheme == Uri.UriSchemeHttps) &&
-                        visitedSitemaps.Add(childUri.AbsoluteUri))
+                    entries.Add(u);
+                    if (entries.Count >= maxEntries)
+                        break;
+                }
+
+                if (doc.Kind == SitemapKind.SitemapIndex && depth < maxDepth)
+                {
+                    foreach (SitemapIndexEntry child in doc.ChildSitemaps)
                     {
-                        queue.Enqueue((childUri, depth + 1));
+                        if (Uri.TryCreate(finalUri, child.Loc, out Uri? childUri) &&
+                            (childUri.Scheme == Uri.UriSchemeHttp || childUri.Scheme == Uri.UriSchemeHttps) &&
+                            (!sameHostOnly || childUri.Authority.Equals(sitemapUri.Authority, StringComparison.OrdinalIgnoreCase)) &&
+                            visitedSitemaps.Add(childUri.AbsoluteUri))
+                        {
+                            SsrfGuard.ValidateHttpUri(childUri, allowLoopbackForTesting);
+                            queue.Enqueue((childUri, depth + 1));
+                        }
                     }
                 }
             }
