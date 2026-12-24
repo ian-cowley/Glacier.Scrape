@@ -2,6 +2,12 @@
 
 All notable changes to `Glacier.Scrape` are documented in this file.
 
+## Unreleased
+
+### Added
+- **Zero-Cloud Native AOT MCP Server (`Glacier.Scrape.Mcp.ScrapeMcpServer`):** Stdio JSON-RPC `2024-11-05` server exposing `scrape_markdown`, `map_site`, `select_css`, `extract_tables`, `sanitize_html`, and `ping`, SSRF-guarded by default via `SsrfGuard` (`--allow-loopback` opt-in for local testing).
+- **CLI `mcp` Command:** Added `glacier-scrape mcp [--allow-loopback]` in `CliApplication`.
+
 ## [2.0.0] - 2026-12-15
 
 ### Added

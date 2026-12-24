@@ -62,6 +62,7 @@ dotnet run --project src/Glacier.Scrape.App
 | **Text Sanitization & Policy Audit** | Zero-width/bidi Unicode removal and AI/copyright notice detection | `TextSanitizer` with `SearchValues<char>`, `SanitizationFinding` audit trail, and `PreservePolicyNotices = true` default |
 | **Discovery & Resumable Crawler** | RFC 9309 `robots.txt`, `sitemap.xml` / RSS / Atom parsers, `ETag`/304 cache, `GLSF` checkpoints, `UrlBloomFilter` | `ICrawlFrontier` + `PersistentCrawlFrontier` + `PoliteCrawler` |
 | **Managed CDP SPA Renderer** | Optional JS-rendered SPA fetch via Chrome DevTools Protocol (`ClientWebSocket`) | `CdpPageRenderer` with source-generated JSON (`IPageRenderer`) |
+| **Zero-Cloud MCP Server (`ScrapeMcpServer`)** | Stdio JSON-RPC `2024-11-05` server (`glacier-scrape mcp`) with `scrape_markdown`, `map_site`, `select_css`, `extract_tables`, `sanitize_html`, and `ping` | SSRF-guarded via `SsrfGuard`, zero reflection (`Utf8JsonWriter`) |
 
 ## Benchmarks
 

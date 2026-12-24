@@ -7,6 +7,7 @@ using Glacier.Scrape.Crawl;
 using Glacier.Scrape.Dom;
 using Glacier.Scrape.Extract;
 using Glacier.Scrape.Html;
+using Glacier.Scrape.Mcp;
 using Glacier.Scrape.Samples;
 using Glacier.Scrape.Selectors;
 
@@ -77,7 +78,8 @@ public static class CliApplication
         TextWriter? stdout = null,
         TextWriter? stderr = null,
         HttpMessageHandler? httpHandler = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        TextReader? stdin = null)
     {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
@@ -112,6 +114,7 @@ public static class CliApplication
                 "robots" => await RunRobotsAsync(rest, stdout, stderr, httpHandler, cancellationToken),
                 "bench" => RunBench(rest, stdout, stderr),
                 "run" => await RunPipelineAsync(rest, stdout, stderr, httpHandler, cancellationToken),
+                "mcp" => await RunMcpAsync(rest, stdout, stderr, httpHandler, stdin, cancellationToken),
                 _ => UnknownCommand(cmd, stderr)
             };
         }
@@ -120,6 +123,37 @@ public static class CliApplication
             stderr.WriteLine($"Error: {ex.Message}");
             return 1;
         }
+    }
+
+    private static async Task<int> RunMcpAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        HttpMessageHandler? httpHandler,
+        TextReader? stdin,
+        CancellationToken ct)
+    {
+        bool allowLoopback = false;
+        foreach (string a in args)
+        {
+            if (a == "--allow-loopback") allowLoopback = true;
+            else if (a is "-h" or "--help")
+            {
+                stdout.WriteLine("Usage: glacier-scrape mcp [--allow-loopback]");
+                return 0;
+            }
+            else
+            {
+                throw new ArgumentException($"Unknown option '{a}' for mcp command.");
+            }
+        }
+
+        using var server = stdin is not null
+            ? new ScrapeMcpServer(stdin, stdout, allowLoopback, httpHandler)
+            : new ScrapeMcpServer(allowLoopback, httpHandler);
+        stderr.WriteLine($"Glacier.Scrape MCP Server started (cloudEgress=false, allowLoopback={allowLoopback}).");
+        await server.RunAsync(ct).ConfigureAwait(false);
+        return 0;
     }
 
     private static int UnknownCommand(string cmd, TextWriter stderr)
@@ -1247,6 +1281,7 @@ public static class CliApplication
               robots   <url-or-file> [--user-agent ua] [--test-path /path]
               bench    [--iterations n] [--size-kb n]
               run      [--config pipeline.json | --input <input> --item <sel> --field name=sel[@attr] --format json|jsonl|csv --out file]
+              mcp      [--allow-loopback]
 
             INPUTS:
               <input> can be a local HTML file path, http(s):// URL, or sample:ecommerce|financial|news|docs
